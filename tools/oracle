@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Compare bytes against a digest-pinned capture; never use a system curl."""
+import argparse,hashlib,importlib.util,json,pathlib,sys,tempfile,tomllib
+root=pathlib.Path(__file__).resolve().parent.parent
+spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
+p=argparse.ArgumentParser();p.add_argument('--bin',default=str(root/'target/native/howl'));p.add_argument('--oracle',default='/opt/howl-oracle/bin/curl');p.add_argument('--only');p.add_argument('--reference');p.add_argument('--capture');a=p.parse_args()
+if not pathlib.Path(a.bin).is_file():
+ for row in fixture.cases():
+  if a.only is None or a.only==row['name']:print('FAIL '+row['name'])
+ raise SystemExit(1)
+if a.reference:fixture.run(a.bin,reference=a.reference,only=a.only)
+else:
+ pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
+ if hashlib.sha256(pathlib.Path(a.oracle).read_bytes()).hexdigest()!=pin['binary_sha256']:raise SystemExit('oracle executable digest mismatch')
+ (root/'target').mkdir(exist_ok=True)
+ reference=pathlib.Path(a.capture or root/'target/reference.json')
+ fixture.run(a.oracle,capture=reference,only=a.only)
+ fixture.run(a.bin,reference=reference,only=a.only)

@@ -1,0 +1,21 @@
+# One signed-source behavioral oracle; no distribution curl substitution.
+# Reconstructed offline from the exact retained library packages with equal
+# executable digests before this pin was proposed for public CI.
+[oracle]
+version = "8.23.0"
+url = "https://curl.se/download/curl-8.23.0.tar.gz"
+sha256 = "e3de77cfa6367083c776a26647fc9f633b538c06c3baa73d931a252ac8f72b49"
+sig_url = "https://curl.se/download/curl-8.23.0.tar.gz.asc"
+signing_fingerprint = "27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2"
+base_image = "docker.io/library/ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b"
+binary_sha256 = "aaaa051e45d43a6fcc0f47dd1d48efadee215f3c3f581cec1c90cab14ca0dae3"
+openssl = "3.0.13-0ubuntu3.16"
+nghttp2 = "1.59.0-1ubuntu0.4"
+zlib = "1:1.3.dfsg-3.1ubuntu2.3"
+libssl_deb_sha256 = "219f43b1cd836a4da550938db5fda93160d269d39a4edcf1f1ce698a470db797"
+libssl_dev_deb_sha256 = "2b4734df0475e305ac03abb0a2cc5659651ed37ef02d967a1c4033a154cf714b"
+libnghttp2_deb_sha256 = "73adcbb9df32cd7c9d46b1c7598bbbbcf249be705d62d966694cfc9976a15dfe"
+libnghttp2_dev_deb_sha256 = "6f39f3e4fdeeeff06d4b9ef8101e8e76450d56b9f682a9a57890cb49528fae3d"
+zlib_deb_sha256 = "376249c8de139568221dbb242318cc8cb8f02299e3a62b7432948e1754fbddf9"
+zlib_dev_deb_sha256 = "419902a649e1078f24596cdf31ced9c839519828790f59888056fcdcd58e8a28"
+configure_args = "--prefix=/opt/howl-oracle --disable-shared --enable-static --with-openssl --with-nghttp2 --with-zlib --without-brotli --without-zstd --without-libpsl --without-libidn2 --without-libssh2 --without-libssh --without-librtmp --without-ngtcp2 --without-nghttp3 --without-quiche --disable-ftp --disable-file --disable-ldap --disable-ldaps --disable-rtsp --disable-dict --disable-telnet --disable-tftp --disable-pop3 --disable-imap --disable-smb --disable-smtp --disable-gopher --disable-mqtt --disable-websockets --disable-ipfs"
