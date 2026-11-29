@@ -1,0 +1,7 @@
+// The only dependency is the bundled, digest-pinned standard library.
+pkg {
+    name: "howl",
+    version: "0.1.0",
+    edition: "1",
+    capabilities: [env, fs, net],
+}

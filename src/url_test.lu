@@ -1,0 +1,29 @@
+//! member: false
+use url
+
+fn main() -> () ! {invalid} {
+    let a = url.parse("http://Example.test:8080/a/../b/./c?q=2#ignored")?
+    assert(a.host == "example.test")
+    assert(a.port == 8080)
+    assert(a.authority == "example.test:8080")
+    assert(a.target == "/b/c?q=2")
+    let b = url.parse("HTTP://127.0.0.1")?
+    assert(b.target == "/")
+    assert(b.port == 80)
+    let c = url.parse("http://127.0.0.1/a%2fb?x=%20")?
+    assert(c.target == "/a%2fb?x=%20")
+    let d = url.parse("http://127.0.0.1/a//b/../")?
+    assert(d.target == "/a//")
+    assert(url.remote_name("http://x/file.txt?q=2") == "file.txt")
+    assert(url.remote_name("http://x/dir/") == "dir")
+    assert(url.remote_name("http://x/") == "curl_response")
+    assert(url.remote_name("http://x/a%20b%2Fc") == "a%20b%2Fc")
+    var rejected = false
+    let bad = url.parse("http://x:99999/") else |_| {
+        rejected = true
+        url.Endpoint { host: "", port: 0, authority: "", target: "" }
+    }
+    assert(rejected)
+    assert(bad.port == 0)
+    print("PASS url-roundtrip")
+}
