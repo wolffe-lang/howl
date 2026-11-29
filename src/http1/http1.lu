@@ -65,7 +65,7 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
 fn write_body(fd: int, output: int, count: int, protect: bool) -> int ! Errors {
     var left = count, done = 0
     loop {
-        var took = 0, finished = false
+        var took = 0, finished = false, binary_size = 0
         region scratch {
             let amount = if left < 0 || left > 65536 then 65536 else left
             if amount == 0 { return done }
@@ -76,10 +76,11 @@ fn write_body(fd: int, output: int, count: int, protect: bool) -> int ! Errors {
             }
             took = bytes.len
             if protect {
-                for b in bytes { if b == 0 as byte { return Binary(bytes.len) } }
+                for b in bytes { if b == 0 as byte { binary_size = bytes.len; break } }
             }
-            if took > 0 { emit(output, bytes)? }
+            if took > 0 && binary_size == 0 { emit(output, bytes)? }
         }
+        if binary_size > 0 { return Binary(binary_size) }
         if finished || took == 0 {
             if left > 0 { return Short(left) }
             return done
