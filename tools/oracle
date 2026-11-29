@@ -12,6 +12,8 @@ if a.reference:fixture.run(a.bin,reference=a.reference,only=a.only)
 else:
  pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
  if hashlib.sha256(pathlib.Path(a.oracle).read_bytes()).hexdigest()!=pin['binary_sha256']:raise SystemExit('oracle executable digest mismatch')
+ for library,filename in [('libssl','libssl.so.3'),('libcrypto','libcrypto.so.3'),('libnghttp2','libnghttp2.so.14'),('libz','libz.so.1')]:
+  if hashlib.sha256((pathlib.Path('/usr/lib/x86_64-linux-gnu')/filename).read_bytes()).hexdigest()!=pin[library+'_sha256']:raise SystemExit('oracle runtime library differs: '+library)
  (root/'target').mkdir(exist_ok=True)
  reference=pathlib.Path(a.capture or root/'target/reference.json')
  fixture.run(a.oracle,capture=reference,only=a.only)

@@ -80,11 +80,12 @@ def run(binary,reference=None,capture=None,only=None):
  (ROOT/'target').mkdir(exist_ok=True)
  with tempfile.TemporaryDirectory(prefix='oracle-',dir=ROOT/'target') as d:
   base=pathlib.Path(d);have={r['name']:execute(binary,r,base) for r in selected}
- identity={'source':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'cases':have}
+ identity={'source':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'pin':hashlib.sha256((ROOT/'howl-oracle.toml').read_bytes()).hexdigest(),'cases':have}
  if capture:pathlib.Path(capture).write_text(json.dumps(identity,sort_keys=True)+'\n')
  if reference:
   expected=json.loads(pathlib.Path(reference).read_text())
   if expected['source']!=identity['source']:raise SystemExit('fixture changed since oracle capture')
+  if expected.get('pin')!=identity['pin']:raise SystemExit('oracle pin changed since capture')
   fail=[]
   for name,value in have.items():
    if expected['cases'].get(name)!=value:

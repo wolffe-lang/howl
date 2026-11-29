@@ -18,4 +18,8 @@ libnghttp2_deb_sha256 = "73adcbb9df32cd7c9d46b1c7598bbbbcf249be705d62d966694cfc9
 libnghttp2_dev_deb_sha256 = "6f39f3e4fdeeeff06d4b9ef8101e8e76450d56b9f682a9a57890cb49528fae3d"
 zlib_deb_sha256 = "376249c8de139568221dbb242318cc8cb8f02299e3a62b7432948e1754fbddf9"
 zlib_dev_deb_sha256 = "419902a649e1078f24596cdf31ced9c839519828790f59888056fcdcd58e8a28"
+libssl_sha256 = "a40e7b67489bbd257e432c700ff8f6a1ad796425b5eccecdc2930127fdd86624"
+libcrypto_sha256 = "6866ed711dab8927e1bf82bf1cd30e828bdfc34f3cc1e83b1c9eb01ce6c37d9a"
+libnghttp2_sha256 = "46764ab5b6ca7e353a322054f0bee45d9158a27f3e6a82a2fa4447f2ba9ba268"
+libz_sha256 = "f61677c7bdb7c2aa2a243ea781bfd16afcb361cede7b4ef76127a9d8eb9a5242"
 configure_args = "--prefix=/opt/howl-oracle --disable-shared --enable-static --with-openssl --with-nghttp2 --with-zlib --without-brotli --without-zstd --without-libpsl --without-libidn2 --without-libssh2 --without-libssh --without-librtmp --without-ngtcp2 --without-nghttp3 --without-quiche --disable-ftp --disable-file --disable-ldap --disable-ldaps --disable-rtsp --disable-dict --disable-telnet --disable-tftp --disable-pop3 --disable-imap --disable-smb --disable-smtp --disable-gopher --disable-mqtt --disable-websockets --disable-ipfs"
