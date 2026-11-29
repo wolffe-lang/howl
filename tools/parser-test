@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory(prefix='parser-',dir=root/'target') as d:
  for vi,version in enumerate(('HTTP/1.1','HTTP/1.0','HTTP/1.x','HTTP/9.9')):
   for si,status in enumerate(('200','XYZ','20','2000')):
    raw=f'{version} {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'.encode();f.response=lambda row,head=False,raw=raw:raw
-   row=dict(name=f'response-version-{vi}-status-{si}',mode='length',body=b'',args=[])
+   row=dict(name=f'response-version-{vi}-status-{si}',mode='length',body=b'',args=['-w','%{response_code}'])
    minor=version=='HTTP/1.x';major=version=='HTTP/9.9';badstatus=status in ('XYZ','20')
    code=1 if minor or major or badstatus else 0
    expected_oracle=b'' if code==0 else (b'curl: (1) Unsupported HTTP version in response\n' if major else b'curl: (1) Unsupported HTTP/1 subversion in response\n')
@@ -18,6 +18,6 @@ with tempfile.TemporaryDirectory(prefix='parser-',dir=root/'target') as d:
     if name=='oracle' and not oracle.exists():continue
     base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
     label=name+'-'+row['name']
-    if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(code,err,''):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
+    if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(code,err,(b'200' if code==0 else b'000').hex()):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
     else:print('PASS '+label,flush=True)
 raise SystemExit(1 if failed else 0)
