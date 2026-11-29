@@ -1,0 +1,88 @@
+// RFC 3986 sections 3 and 5.2.4; curl manual and black-box URL/name rows.
+// den bc1e1ff src/http/url.lu and redirect.lu are design references only.
+pub struct Endpoint { host: str, port: int, authority: str, target: str }
+
+fn port_number(s: str) -> int ! {invalid} {
+    if s == "" { return invalid }
+    var n = 0
+    for b in s.bytes() {
+        let d = b as int - 48
+        if d < 0 || d > 9 || n > (65535 - d) / 10 { return invalid }
+        n = n * 10 + d
+    }
+    if n == 0 { return invalid }
+    n
+}
+
+fn remove_last(s: str) -> str {
+    var slash = 0
+    for i in 0..s.len { if s[i..i + 1] == "/" { slash = i } }
+    copy s[0..slash]
+}
+
+pub fn normalize(path: str) -> str {
+    var input = copy path, out = ""
+    while input != "" {
+        if input.starts_with("../") { input = copy input[3..] }
+        else if input.starts_with("./") { input = copy input[2..] }
+        else if input.starts_with("/./") { input = copy input[2..] }
+        else if input == "/." { input = "/" }
+        else if input.starts_with("/../") { input = copy input[3..]; out = remove_last(out) }
+        else if input == "/.." { input = "/"; out = remove_last(out) }
+        else if input == "." || input == ".." { input = "" }
+        else {
+            let begin = if input.starts_with("/") then 1 else 0
+            var end = input.len
+            for i in begin..input.len {
+                if input[i..i + 1] == "/" { end = i; break }
+            }
+            out = "{out}{input[0..end]}"
+            input = copy input[end..]
+        }
+    }
+    if out == "" then "/" else out
+}
+
+pub fn parse(text: str) -> Endpoint ! {invalid} {
+    if text == "" { return invalid }
+    for b in text.bytes() { if b as int <= 32 || b as int > 126 { return invalid } }
+    var whole = copy text
+    if !whole.contains("://") { whole = "http://{whole}" }
+    let scheme_end = whole.find("://") else { return invalid }
+    if whole[0..scheme_end].lower() != "http" { return invalid }
+    let rest = whole[scheme_end + 3..]
+    var end = rest.len
+    for i in 0..rest.len {
+        let c = rest[i..i + 1]
+        if c == "/" || c == "?" || c == "#" { end = i; break }
+    }
+    let auth = rest[0..end].lower()
+    if auth == "" || auth.contains("@") || auth.contains("[") || auth.contains("]") { return invalid }
+    let colon = auth.find(":") else auth.len
+    let host = auth[0..colon]
+    if host == "" { return invalid }
+    let port = if colon < auth.len then port_number(auth[colon + 1..])? else 80
+    let authority = if port == 80 then copy host else "{host}:{port}"
+    let fragment = rest[end..].find("#") else rest.len - end
+    let reference = rest[end..end + fragment]
+    let query = reference.find("?") else reference.len
+    let path = normalize(reference[0..query])
+    let target = "{path}{reference[query..]}"
+    Endpoint { host: copy host, port: port, authority: authority, target: target }
+}
+
+pub fn remote_name(text: str) -> str {
+    let fragment = text.find("#") else text.len
+    let prefix = text[0..fragment]
+    let query = prefix.find("?") else prefix.len
+    let clean = prefix[0..query]
+    let scheme = clean.find("://") else 0
+    let rest = if scheme > 0 then clean[scheme + 3..] else clean
+    let start = rest.find("/") else rest.len
+    var path = copy rest[start..]
+    while path.ends_with("/") { path = copy path[0..path.len - 1] }
+    if path == "" { return "curl_response" }
+    var last = 0
+    for i in 0..path.len { if path[i..i + 1] == "/" { last = i + 1 } }
+    copy path[last..]
+}
