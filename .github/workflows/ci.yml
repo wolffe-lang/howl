@@ -1,0 +1,91 @@
+name: ci
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [trunk]
+  schedule:
+    - cron: '31 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tier: ${{ steps.plan.outputs.tier }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          tier=pr
+          if [ "$EVENT" != pull_request ] || printf '%s' "$LABELS" | grep -Eq '(^|,)(full-matrix|release-matrix)(,|$)'; then tier=full; fi
+          printf 'tier=%s\n' "$tier" >> "$GITHUB_OUTPUT"
+          printf 'tiers: event=%s tier=%s linux=yes macos=%s\n' "$EVENT" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
+  linux:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: howl-toolchain-${{ runner.os }}-${{ hashFiles('wolf-toolchain.toml') }}
+      - name: Build pinned oracle tool image
+        run: docker build -t howl-tools -f ci/Containerfile ci
+      - name: Stage signed oracle and digest-pinned toolchain
+        run: |
+          docker run --name howl-stage --cpus 2 --memory 6g --memory-swap 6g -v "$PWD:/work" howl-tools sh -c 'set -eu; tools/fetch-oracle; tools/fetch-toolchain'
+          docker commit howl-stage howl-ready
+      - name: Full first-light gate on isolated loopback
+        env:
+          HOWL_REV: ${{ github.sha }}
+        run: |
+          docker run --network none --cpus 2 --memory 6g --memory-swap 6g --pids-limit 256 -e HOWL_REV -v "$PWD:/work" howl-ready tools/gate linux
+      - name: Keep exact byte captures and measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-evidence
+          path: |
+            target/reference.json
+            target/diff-*.json
+            target/static/identity.json
+            target/memory/results.json
+            .oracle/version.txt
+            .oracle/signature.log
+  macos:
+    needs: [plan, linux]
+    if: needs.plan.outputs.tier == 'full'
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: howl-toolchain-${{ runner.os }}-${{ hashFiles('wolf-toolchain.toml') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-evidence
+          path: target/linux-evidence
+      - name: Replay the immutable Linux oracle capture natively
+        env:
+          HOWL_REV: ${{ github.sha }}
+          SHELL: /bin/sh
+        run: |
+          mkdir -p target/home target/tmp
+          export HOME="$PWD/target/home" TMPDIR="$PWD/target/tmp"
+          cp target/linux-evidence/target/reference.json target/reference.json
+          tools/fetch-toolchain
+          tools/gate macos

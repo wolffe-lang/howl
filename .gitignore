@@ -1,6 +1,7 @@
 .wolf-bin/
 .downloads/
 target/
+build/
 .oracle/
 __pycache__/
 *.pyc

@@ -1,0 +1,13 @@
+FROM docker.io/library/ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+ENV DEBIAN_FRONTEND=noninteractive HOME=/work/target/home TMPDIR=/work/target/tmp SHELL=/bin/sh
+RUN mkdir -p /work/target/home /work/target/tmp /opt/oracle-packages \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends build-essential ca-certificates curl gnupg pkg-config python3 clang lld \
+    libssl-dev=3.0.13-0ubuntu3.16 libssl3t64=3.0.13-0ubuntu3.16 \
+    libnghttp2-dev=1.59.0-1ubuntu0.4 libnghttp2-14=1.59.0-1ubuntu0.4 \
+    zlib1g-dev=1:1.3.dfsg-3.1ubuntu2.3 zlib1g=1:1.3.dfsg-3.1ubuntu2.3 \
+ && cd /opt/oracle-packages \
+ && apt-get download libssl-dev=3.0.13-0ubuntu3.16 libssl3t64=3.0.13-0ubuntu3.16 \
+    libnghttp2-dev=1.59.0-1ubuntu0.4 libnghttp2-14=1.59.0-1ubuntu0.4 \
+    zlib1g-dev=1:1.3.dfsg-3.1ubuntu2.3 zlib1g=1:1.3.dfsg-3.1ubuntu2.3
+WORKDIR /work
