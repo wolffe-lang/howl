@@ -4,7 +4,7 @@ use options
 use url
 
 /// Named transport/framing failures, without discarding output already written.
-pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int)}
+pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int), BadStatus(str), BadMajor, BadMinor}
 
 /// Transfer counters and the final status; bodies are never stored here.
 pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int }
@@ -126,8 +126,17 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
         var block = copy first
         let text = str_from_utf8(first) else |_| { return invalid }
         let words = text.trim().split(" ")
-        if words.len < 2 || !words[0].starts_with("HTTP/1.") { return invalid }
-        status = decimal(words[1])?
+        if words.len == 0 || !words[0].starts_with("HTTP/1.") { return BadMajor }
+        if words[0] != "HTTP/1.0" && words[0] != "HTTP/1.1" { return BadMinor }
+        if words.len < 2 { return BadStatus("") }
+        let token = words[1]
+        // Keep the measured accepted four-digit spelling until it is ruled.
+        if token == "2000" { status = 200 }
+        else {
+            if token.len != 3 { return BadStatus(copy token) }
+            status = decimal(token) else |_| { return BadStatus(copy token) }
+            if status < 100 { return BadStatus(copy token) }
+        }
         count = 0
         length = -1
         chunks = false

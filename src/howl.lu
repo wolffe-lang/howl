@@ -9,7 +9,11 @@ fn diagnostic(o: options.Options, code: int, text: str) {
 }
 
 fn value(key: str, r: http1.Result, address: str, file: str, head: bool) -> str {
-    if key == "http_code" || key == "response_code" { return "{r.status}" }
+    if key == "http_code" || key == "response_code" {
+        if r.status < 10 { return "00{r.status}" }
+        if r.status < 100 { return "0{r.status}" }
+        return "{r.status}"
+    }
     if key == "http_version" { return "1.1" }
     if key == "method" { return if head then "HEAD" else "GET" }
     if key == "size_download" || key == "size_delivered" { return "{r.downloaded}" }
@@ -85,6 +89,9 @@ fn run(o: options.Options) -> int {
                 Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 Write => { diagnostic(o, 23, "Failed writing body"); code = 23; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 closed => { diagnostic(o, 52, "Empty reply from server"); code = 52; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
+                BadStatus(token) => { diagnostic(o, 1, "Malformed HTTP status code: {token}"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
+                BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
+                BadMinor => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
             }
