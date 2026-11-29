@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Build the signed behavioral oracle without reading implementation files."""
+import hashlib,os,pathlib,shutil,subprocess,tarfile,tomllib,urllib.request
+root=pathlib.Path(__file__).resolve().parent.parent
+pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
+if str(root)!='/work':raise SystemExit('build the oracle only inside its pinned container at /work')
+def sha(p):return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+exe=pathlib.Path('/opt/howl-oracle/bin/curl')
+for library,filename in [('libssl','libssl.so.3'),('libcrypto','libcrypto.so.3'),('libnghttp2','libnghttp2.so.14'),('libz','libz.so.1')]:
+ if sha(pathlib.Path('/usr/lib/x86_64-linux-gnu')/filename)!=pin[library+'_sha256']:raise SystemExit('oracle runtime library differs: '+library)
+if exe.exists() and sha(exe)==pin['binary_sha256']:
+ print('PASS oracle-executable-identity');raise SystemExit(0)
+cache=root/'.oracle';cache.mkdir(exist_ok=True);downloads=cache/'downloads';downloads.mkdir(exist_ok=True)
+def get(url,name):
+ p=downloads/name
+ with urllib.request.urlopen(url,timeout=90) as r,open(p,'wb') as f:shutil.copyfileobj(r,f)
+ return p
+archive=get(pin['url'],'curl.tar.gz')
+if sha(archive)!=pin['sha256']:raise SystemExit('oracle source digest mismatch')
+sig=get(pin['sig_url'],'curl.asc');key=get('https://daniel.haxx.se/mykey.asc','signer.asc')
+gpg=cache/'gnupg';gpg.mkdir(mode=0o700,exist_ok=True)
+with open(cache/'signature.log','wb') as log:
+ subprocess.run(['gpg','--homedir',str(gpg),'--batch','--import',str(key)],stdout=log,stderr=log,check=True)
+ p=subprocess.run(['gpg','--homedir',str(gpg),'--batch','--status-fd','1','--verify',str(sig),str(archive)],stdout=subprocess.PIPE,stderr=log,check=True)
+ log.write(p.stdout)
+ if not any(line.startswith('[GNUPG:] VALIDSIG '+pin['signing_fingerprint']+' ') for line in p.stdout.decode().splitlines()):raise SystemExit('oracle signature fingerprint mismatch')
+packages={'libssl3t64':'libssl','libssl-dev':'libssl_dev','libnghttp2-14':'libnghttp2','libnghttp2-dev':'libnghttp2_dev','zlib1g':'zlib','zlib1g-dev':'zlib_dev'}
+seen=set()
+for deb in pathlib.Path('/opt/oracle-packages').glob('*.deb'):
+ name=subprocess.check_output(['dpkg-deb','-f',str(deb),'Package'],text=True).strip()
+ if name in packages:
+  if sha(deb)!=pin[packages[name]+'_deb_sha256']:raise SystemExit('oracle library package digest mismatch: '+name)
+  seen.add(name)
+if seen!=set(packages):raise SystemExit('incomplete exact oracle library package set')
+build=root/'build/curl'
+if build.exists():shutil.rmtree(build)
+build.mkdir(parents=True)
+with tarfile.open(archive) as t:
+ for m in t.getmembers():
+  parts=pathlib.PurePosixPath(m.name).parts
+  if m.name.startswith('/') or '..' in parts or m.issym() or m.islnk():raise SystemExit('unsafe oracle archive member')
+  if len(parts)>1:m.name=str(pathlib.PurePosixPath(*parts[1:]));t.extract(m,build)
+env=dict(os.environ,HOME=str(cache/'home'),TMPDIR=str(cache/'temp'),LC_ALL='C',SHELL='/bin/sh')
+pathlib.Path(env['HOME']).mkdir(exist_ok=True);pathlib.Path(env['TMPDIR']).mkdir(exist_ok=True)
+for name,args in [('configure',['./configure',*pin['configure_args'].split()]),('make',['make','-j2']),('install',['make','install'])]:
+ with open(cache/(name+'.log'),'wb') as log:subprocess.run(args,cwd=build,env=env,stdout=log,stderr=log,check=True)
+if sha(exe)!=pin['binary_sha256']:raise SystemExit('built oracle executable differs from the behavioral pin')
+(cache/'version.txt').write_bytes(subprocess.check_output([str(exe),'-q','--version'],env=env))
+print('PASS signed-source-and-exact-package-oracle')
