@@ -1,0 +1,47 @@
+# Module map
+
+`argv -> options -> URL -> ordered request -> HTTP/1 framing -> bounded sink`
+
+- `src/howl.lu`: entry point, invocation-named diagnostics, output ownership and
+  initial write-out formatting. It contains no TLS or compression implementation.
+- `src/options/`: the first-light option subset and explicit not-yet refusals.
+  `Options` separates HEAD, header inclusion, fail policy, sink naming and the
+  ordered custom field list. Later CLI expansion must preserve those distinctions.
+- `src/url/`: cleartext endpoint parsing, RFC dot-segment removal and measured
+  remote filename extraction. Escaped separators remain escaped. IPv6, userinfo,
+  glob expansion and complete error grammar remain explicitly unfinished.
+- `src/http1/`: request field ordering, status/header parsing, informational
+  responses, content-length/chunked/EOF body framing and typed failures.
+  `Result` carries counters, never a body. Each network body read and output
+  write lives in a short scratch region. Only scalar counters cross that region;
+  a payload-carrying error is constructed after leaving it.
+- `tests/fixture.py`: a scripted raw-socket loopback server. It records the full
+  GET/HEAD request before sending literal responses and creates byte captures.
+  Body fixtures are small; the independent memory generator never stores 4 GiB.
+- `tools/oracle`: the pinned Linux oracle or strict immutable-capture replay.
+- `tools/policy-test`, `tools/parser-test`: separate exact oracle/policy outputs
+  for published differences; they do not weaken ordinary byte comparisons.
+- `tools/fixture-test`: script construction and stale-capture rejection.
+- `tools/check-test`: checked, native and interpreter unit execution.
+- `tools/mkhowl`, `tools/measure`: deterministic static builds and streaming RSS.
+- `tools/gate`: named leaves with every exit visible; failed dependencies remain
+  red, not successful skips. `ci/Containerfile` supplies oracle build tools;
+  `.github/workflows/ci.yml` selects the Linux PR or full Linux/macOS tier.
+
+## Buffer model
+
+Body reads are capped at 65,536 bytes. The body is passed to the sink inside the
+same short region and is not retained in a response object. Header/chunk lines
+have finite metadata bounds; their broader acceptance/limit compatibility needs
+more oracle rows before the complete M1 surface is claimed. Generated large-body
+rows use a fixed 65,536-byte fixture block and retain only counts/RSS/results.
+
+## Extension boundaries
+
+The HTTP/2 engine must consume an ordered request description and emit response
+metadata/body events, not own CLI parsing. TLS must come exclusively through
+reviewed wolf-std client APIs. Redirects and retries must distinguish operation,
+explicit verb, replayable body, origin eligibility and sink rewind behavior.
+Neither a whole-body response object nor copied TLS code is an acceptable join.
+The current small HTTP/1 seam will be reviewed with those consumers before being
+advertised as a frozen general M1 API.

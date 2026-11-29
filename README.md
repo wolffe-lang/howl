@@ -1,2 +1,86 @@
 # howl
-howl: curl in wolf (clean-room)
+
+A clean-room HTTP command-line client written in wolf. The only language-level
+dependency is wolf-std. The behavioral reference is a signed, digest-pinned curl
+8.23.0 build, not a system curl.
+
+## First light
+
+This is an experimental cleartext HTTP/1.1 GET/HEAD implementation, not yet a
+replacement for curl. It streams content-length, chunked and close-delimited
+bodies to stdout or a file in bounded chunks, including binary data. It supports
+`-o`, `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, and an initial
+scalar `-w` surface. Short flags can be bundled and their arguments attached or
+separate. The remote-name rules retain percent escapes and handle trailing
+slashes as the pinned reference does.
+
+```sh
+tools/fetch-toolchain
+tools/build
+target/native/howl -sS -o page.html http://127.0.0.1:8080/page
+```
+
+`--help` and `--version` describe howl, not curl. Diagnostics use the invocation
+basename. The exact approved identity and oracle-bug differences are documented
+in [DIVERGENCES](docs/DIVERGENCES.md).
+
+The initial write-out scalars include `http_code`/`response_code`, `http_version`,
+`method`, `size_download`, `size_upload`, `size_header`, `num_headers`,
+`num_connects`, `filename_effective`, `url`/`url_effective`, and `scheme`.
+Literals, `%%`, newline/carriage-return/tab escapes, `%{stderr}` and `%{stdout}`
+are handled. Remaining deterministic variables, complete error-path accounting,
+header/JSON/output directives and the progress/verbose presentation are still
+being completed; they are not advertised as reference-compatible here.
+
+TLS, HTTP/2, compression, uploads, redirects, retries, resume, authentication,
+cookies, proxies, URL globbing and config files are not implemented yet.
+Multipart belongs to a later identity/state milestone and parallel transfers to
+a later breadth milestone. Resume, when available, is by offset and is not an
+integrity check. See [the explicit not-yet list](tests/not-yet.txt).
+
+## Tests and reproducible builds
+
+The fixture listens only on loopback. Every ordinary row compares stdout,
+stderr, exit status, output filenames/bytes and complete HTTP/1 request bytes.
+Only the documented default User-Agent field is substituted. Separate policy
+rows hold intentional diagnostic differences without a blanket normalizer.
+
+```sh
+tools/check-test
+tools/build
+tools/oracle --only chunks-01
+tools/oracle
+tools/mkhowl
+tools/oracle --bin target/static/howl
+tools/measure
+```
+
+Oracle staging runs inside `ci/Containerfile` at `/work`: `tools/fetch-oracle`
+checks the signed archive, signing fingerprint, six exact binary-library
+packages, runtime library digests and final executable digest. Its upstream
+source tree is build input only, never design reference. Stage downloads before
+running rows with `--network none`. Give every container equal memory and
+memory-swap limits and use a scratch HOME. The CI runner uses at most two CPUs
+and 6 GiB per execution container.
+
+`tools/mkhowl` builds the static x86-64 executable twice at the same paths,
+compares digests, and rejects a dynamic ELF interpreter. `tools/measure`
+streams a generated 4 GiB body to `/dev/null` and to a file, requiring peak RSS
+below 32 MiB and checking the completed file. Unit programs run through wolf's
+test runner, an explicit checked run, a compiled native binary and lupin.
+
+Linux runs the actual pinned oracle. macOS builds howl and runs the same fixture
+against immutable Linux captures, checking the fixture and oracle pin identities.
+macOS's own curl is never an oracle. Linux-only full-device reference rows are
+not described as native macOS measurements. CI has a Linux PR tier and a full
+Linux/macOS tier for the `full-matrix` or `release-matrix` labels, scheduled runs,
+trunk pushes and manual dispatches.
+
+## Sources and licence
+
+Protocol work follows RFC 3986 and RFC 9110/9112, curl's manual/help and black-box
+observations. No curl, libcurl or other HTTP/TLS library implementation source
+is used. Referenced owner-written code is cited where consulted.
+
+GPL-3.0-or-later, with the additional training-data permission in
+[LICENSE-TRAINING-DATA](LICENSE-TRAINING-DATA).
