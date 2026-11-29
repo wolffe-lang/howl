@@ -1,0 +1,7 @@
+Not yet implemented; these are not passing or skipped agreement cases.
+TLS and its trust/profile options; HTTP/2; compression; uploads and data forms;
+redirects and retries; range/resume; authentication, cookies, proxies and IPv6;
+URL glob expansion and full option/config grammar; parallel transfers.
+The first-light deterministic write-out implementation currently covers only the
+scalar variables named in the README. Remaining deterministic variables and
+header/output directives require their own rows before they are advertised.

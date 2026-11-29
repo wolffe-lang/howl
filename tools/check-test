@@ -6,10 +6,16 @@ subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
 (root/'target/tests').mkdir(parents=True,exist_ok=True)
 env=dict(os.environ,WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
 failed=False
+p=subprocess.run([str(root/'.wolf-bin/wolf'),'test','--deny-warnings','--json','src'],cwd=root,env=env)
+if p.returncode:failed=True
 for source in sorted((root/'src').glob('*_test.lu')):
  name=source.stem;binary=root/'target/tests'/name
  p=subprocess.run([str(root/'.wolf-bin/wolf'),'build','--deny-warnings',str(source),'-o',str(binary)],cwd=root,env=env)
  if p.returncode==0:p=subprocess.run([str(binary)],cwd=root,env=env)
  if p.returncode:print('FAIL '+name,flush=True);failed=True
  else:print('PASS '+name,flush=True)
+ for tier,args in [('checked',[str(root/'.wolf-bin/wolf'),'conform-run',str(source),'--checked','--json']),('lupin',[str(root/'.wolf-bin/lupin'),'run',str(source)])]:
+  p=subprocess.run(args,cwd=root,env=dict(env,LUPIN_STD=env['WOLF_STD']))
+  if p.returncode:print('FAIL '+name+'-'+tier,flush=True);failed=True
+  else:print('PASS '+name+'-'+tier,flush=True)
 raise SystemExit(1 if failed else 0)
