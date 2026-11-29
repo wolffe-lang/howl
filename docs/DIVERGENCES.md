@@ -1,0 +1,95 @@
+# Deliberate differences
+
+Howl matches the pinned curl 8.23.0 build unless an entry below says otherwise.
+Each corrected oracle bug has both a reference row preserving curl's bytes and
+an independent policy row preserving howl's bytes. These are exact differences,
+not permission to normalize arbitrary diagnostics.
+
+## Invocation names
+
+Curl uses a fixed name, even when invoked through another symlink:
+
+```
+curl: (52) Empty reply from server
+```
+
+Howl uses the basename of argv[0]. The same response produces:
+
+```
+howl: (52) Empty reply from server
+```
+
+Invoked as `curl`, howl prints `curl:`. Invoked as `other-client`, it prints
+`other-client:`. `tools/policy-test` pins all three oracle aliases in
+`oracle-fixed-prefix-*` and all three howl aliases in `invocation-prefix-*`.
+The ordinary byte-comparison harness invokes both programs as `curl`.
+Help, manual and version descriptions are howl's own, not copied curl prose.
+
+## One prefix on output failure
+
+For an HTTP body written to `/dev/full`, the oracle returns 23 and prints these
+exact stderr bytes (the final newline is significant):
+
+```
+curl: curl: (23) Failed writing body
+```
+
+Howl returns the same exit 23 but prints:
+
+```
+NAME: (23) Failed writing body
+```
+
+`NAME` is the invocation basename. The duplicate prefix is an oracle diagnostic
+bug, not a useful output policy. `oracle-full-disk-double-prefix` preserves the
+oracle's doubled bytes; `single-write-prefix-*` preserves howl's single prefix.
+Neither body bytes nor the exit status are relaxed. The full-device witness is
+Linux-specific; it is not claimed as a native macOS full-device measurement.
+
+## Malformed status versus HTTP version
+
+For `HTTP/1.1 XYZ Test` or `HTTP/1.1 20 Test`, the oracle returns 1 and prints:
+
+```
+curl: (1) Unsupported HTTP/1 subversion in response
+```
+
+The version is valid; the status token is malformed. Howl retains exit 1 but
+prints, respectively:
+
+```
+NAME: (1) Malformed HTTP status code: XYZ
+NAME: (1) Malformed HTTP status code: 20
+```
+
+The same distinction applies after HTTP/1.0. An invalid minor version retains
+curl's subversion diagnostic; an unsupported major retains curl's version
+diagnostic. `tools/parser-test` pins the oracle and howl outputs separately over
+all sixteen combinations of the measured version/status matrix. It also holds
+`%{response_code}` as `000` on these failures. No exit-8 remapping is made.
+
+## User-Agent
+
+The default User-Agent is `howl/0.1.0` instead of `curl/8.23.0`. The request
+comparison substitutes this one field value only. Custom header values and
+header order remain byte comparisons. No other request field is normalized.
+
+## Matched ambiguities and quirks
+
+These are not divergences, and remain discoverable here:
+
+- Decimal timeout syntax requires a leading digit: `0.1` is accepted while
+  `.1` is rejected by the oracle. This option is not in the first-light CLI.
+- Resume is by byte offset, not content verification. Equal-length files can
+  be considered complete even when a server ignores Range. Resume arrives in
+  the next option milestone; no integrity guarantee is implied.
+- A trailing-slash remote name uses the last directory or `curl_response`;
+  percent escapes are not decoded for `-O` filenames.
+- The measured four-digit token `2000` is currently accepted as success and
+  reported as response code `200`, like the oracle. Its status is under review;
+  this entry is not a blanket acceptance rule for malformed status lines.
+
+Runtime-dependent timing/endpoint fields and TLS-specific refusal names have
+separate, narrowly typed comparison contracts when those features arrive. They
+are not a blanket stderr, write-out, or JSON normalization rule, and neither
+TLS nor compression is part of the first light.
