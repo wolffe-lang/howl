@@ -82,6 +82,7 @@ fn run(o: options.Options) -> int {
             let r = http1.transfer(o, endpoint, output, dump) else |e| match e {
                 Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22; http1.Result { status: status, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18; http1.Result { status: 200, downloaded: 0, header_bytes: 0, header_count: 0 } },
+                Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 Write => { diagnostic(o, 23, "Failed writing body"); code = 23; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 closed => { diagnostic(o, 52, "Empty reply from server"); code = 52; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
                 invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },

@@ -4,7 +4,7 @@ use options
 use url
 
 /// Named transport/framing failures, without discarding output already written.
-pub error Errors = {closed, timeout, io, invalid, Write, Short(int), BadChunk(int), Rejected(int)}
+pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int)}
 
 /// Transfer counters and the final status; bodies are never stored here.
 pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int }
@@ -62,7 +62,7 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
     n
 }
 
-fn write_body(fd: int, output: int, count: int) -> int ! Errors {
+fn write_body(fd: int, output: int, count: int, protect: bool) -> int ! Errors {
     var left = count, done = 0
     loop {
         var took = 0, finished = false
@@ -75,6 +75,9 @@ fn write_body(fd: int, output: int, count: int) -> int ! Errors {
                 _ => { return io },
             }
             took = bytes.len
+            if protect {
+                for b in bytes { if b == 0 as byte { return Binary(bytes.len) } }
+            }
             if took > 0 { emit(output, bytes)? }
         }
         if finished || took == 0 {
@@ -144,6 +147,7 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
     }
     if o.fail && status >= 400 { return Rejected(status) }
     var downloaded = 0
+    let protect = output == 1 && o.output == "" && !o.remote && (os_isatty(output) else false)
     if !o.head && status != 204 && status != 304 {
         if chunks {
             loop {
@@ -157,11 +161,11 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
                     }
                     break
                 }
-                downloaded += write_body(fd, output, size)?
+                downloaded += write_body(fd, output, size, protect)?
                 let cr = octet(fd)?, lf = octet(fd)?
                 if cr != 13 as byte || lf != 10 as byte { return invalid }
             }
-        } else { downloaded = write_body(fd, output, length)? }
+        } else { downloaded = write_body(fd, output, length, protect)? }
     }
     Result { status: status, downloaded: downloaded, header_bytes: total_headers, header_count: count }
 }
