@@ -1,0 +1,167 @@
+// RFC 9110/9112 framing; curl manual and recorded black-box cases.
+// den bc1e1ff src/http/client.lu is an owner-code design reference.
+use options
+use url
+
+/// Named transport/framing failures, without discarding output already written.
+pub error Errors = {closed, timeout, io, invalid, Write, Short(int), BadChunk(int), Rejected(int)}
+
+/// Transfer counters and the final status; bodies are never stored here.
+pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int }
+
+fn octet(fd: int) -> byte ! Errors {
+    var value = 0 as byte
+    region scratch {
+        let data = net_read_bytes(fd, 1)?
+        if data.len == 0 { return closed }
+        value = data[0]
+    }
+    value
+}
+
+fn line(fd: int) -> List[byte] ! Errors {
+    var bytes = List[byte]()
+    loop {
+        let b = octet(fd)?
+        (mut bytes).push(b)
+        if b == 10 as byte { return bytes }
+        if bytes.len > 65536 { return invalid }
+    }
+}
+
+fn emit(fd: int, bytes: List[byte]) -> () ! Errors {
+    fs_write_chunk(fd, bytes) else |_| { return Write }
+}
+
+fn decimal(s: str) -> int ! Errors {
+    if s == "" { return invalid }
+    var n = 0
+    for b in s.bytes() {
+        let d = b as int - 48
+        if d < 0 || d > 9 || n > (9223372036854775807 - d) / 10 { return invalid }
+        n = n * 10 + d
+    }
+    n
+}
+
+fn chunk_length(bytes: List[byte]) -> int ! Errors {
+    var n = 0, digits = 0
+    for b in bytes {
+        if b == 59 as byte || b == 13 as byte || b == 10 as byte { break }
+        let c = b as int
+        var d = -1
+        if c >= 48 && c <= 57 { d = c - 48 }
+        else if c >= 65 && c <= 70 { d = c - 55 }
+        else if c >= 97 && c <= 102 { d = c - 87 }
+        if d < 0 { return BadChunk(c) }
+        if n > (9223372036854775807 - d) / 16 { return invalid }
+        n = n * 16 + d
+        digits += 1
+    }
+    if digits == 0 { return invalid }
+    n
+}
+
+fn write_body(fd: int, output: int, count: int) -> int ! Errors {
+    var left = count, done = 0
+    loop {
+        var took = 0, finished = false
+        region scratch {
+            let amount = if left < 0 || left > 65536 then 65536 else left
+            if amount == 0 { return done }
+            let bytes = net_read_bytes(fd, amount) else |e| match e {
+                closed => { finished = true; List[byte]() },
+                timeout => { return timeout },
+                _ => { return io },
+            }
+            took = bytes.len
+            if took > 0 { emit(output, bytes)? }
+        }
+        if finished || took == 0 {
+            if left > 0 { return Short(left) }
+            return done
+        }
+        done += took
+        if left > 0 { left -= took }
+    }
+}
+
+/// Construct the exact measured HTTP/1 field order, keeping custom order/duplicates.
+/// User-Agent is howl's published identity exception. Never traps.
+pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
+    let method = if o.head then "HEAD" else "GET"
+    var host = true, agent = true, accept = true
+    for h in o.headers {
+        let key = h.lower()
+        if key.starts_with("host:") { host = false }
+        if key.starts_with("user-agent:") { agent = false }
+        if key.starts_with("accept:") { accept = false }
+    }
+    var out = "{method} {endpoint.target} HTTP/1.1\r\n"
+    if host { out = "{out}Host: {endpoint.authority}\r\n" }
+    if agent && o.agent != "" { out = "{out}User-Agent: {o.agent}\r\n" }
+    if accept { out = "{out}Accept: */*\r\n" }
+    for h in o.headers {
+        // An empty colon field suppresses the default without sending a field.
+        let colon = h.find(":") else h.len
+        if colon < h.len && h[colon + 1..].trim() != "" { out = "{out}{h}\r\n" }
+    }
+    "{out}\r\n"
+}
+
+/// Stream one cleartext GET/HEAD to output, with optional raw header duplication.
+/// Write, Short and BadChunk preserve their distinct observed curl exit classes.
+pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: int) -> Result ! Errors {
+    let fd = net_connect("{endpoint.host}:{endpoint.port}") else |_| { return io }
+    defer net_close(fd) else |_| {}
+    net_write_bytes(fd, request(o, endpoint).bytes())?
+    var total_headers = 0, status = 0, length = -1, chunks = false, count = 0
+    loop {
+        let first = line(fd)?
+        var block = copy first
+        let text = str_from_utf8(first) else |_| { return invalid }
+        let words = text.trim().split(" ")
+        if words.len < 2 || !words[0].starts_with("HTTP/1.") { return invalid }
+        status = decimal(words[1])?
+        count = 0
+        length = -1
+        chunks = false
+        loop {
+            let field = line(fd)?
+            for b in field { (mut block).push(b) }
+            if field.len == 2 && field[0] == 13 as byte { break }
+            count += 1
+            let decoded = str_from_utf8(field) else ""
+            let lower = decoded.lower()
+            if lower.starts_with("content-length:") { length = decimal(decoded[15..].trim())? }
+            if lower.starts_with("transfer-encoding:") && lower.contains("chunked") { chunks = true }
+            if block.len > 262144 { return invalid }
+        }
+        total_headers += block.len
+        if o.include || o.head { emit(output, block)? }
+        if dump >= 0 { emit(dump, block)? }
+        if status >= 200 { break }
+    }
+    if o.fail && status >= 400 { return Rejected(status) }
+    var downloaded = 0
+    if !o.head && status != 204 && status != 304 {
+        if chunks {
+            loop {
+                let size = chunk_length(line(fd)?)?
+                if size == 0 {
+                    loop {
+                        let trailer = line(fd)?
+                        if trailer.len == 2 && trailer[0] == 13 as byte { break }
+                        if o.include { emit(output, trailer)? }
+                        if dump >= 0 { emit(dump, trailer)? }
+                    }
+                    break
+                }
+                downloaded += write_body(fd, output, size)?
+                let cr = octet(fd)?, lf = octet(fd)?
+                if cr != 13 as byte || lf != 10 as byte { return invalid }
+            }
+        } else { downloaded = write_body(fd, output, length)? }
+    }
+    Result { status: status, downloaded: downloaded, header_bytes: total_headers, header_count: count }
+}

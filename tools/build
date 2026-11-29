@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+import os,pathlib,subprocess,sys
+root=pathlib.Path(__file__).resolve().parent.parent
+subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
+tier=sys.argv[1] if len(sys.argv)>1 else 'native'
+if tier not in ('native','release'):raise SystemExit('usage: build [native|release]')
+out=root/'target'/tier;out.mkdir(parents=True,exist_ok=True)
+env=dict(os.environ,WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
+args=[str(root/'.wolf-bin/wolf'),'build','--deny-warnings']
+if tier=='release':args+=['--release']
+subprocess.run(args+['src/howl.lu','-o',str(out/'howl')],cwd=root,env=env,check=True)
+print('PASS build-'+tier)

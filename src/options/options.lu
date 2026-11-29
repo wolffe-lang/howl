@@ -1,0 +1,73 @@
+// curl's documented option grammar; first-light flags only.
+
+/// The first-light transfer controls; later milestones are explicit refusals.
+pub struct Options {
+    urls: List[str], headers: List[str], agent: str, output: str,
+    remote: bool, head: bool, include: bool, fail: bool,
+    silent: bool, show_error: bool, writeout: str, dump: str,
+    action: str, problem: str,
+}
+
+/// The invocation basename, deliberately unlike curl's fixed diagnostic name.
+pub fn program() -> str {
+    let whole = env_arg0()
+    var start = 0
+    for i in 0..whole.len { if whole[i..i + 1] == "/" { start = i + 1 } }
+    if start == whole.len then "howl" else copy whole[start..]
+}
+
+/// Parse bundled short flags and attached/detached option arguments.
+/// Unsupported milestone options become a named problem, never a silent no-op.
+pub fn parse(args: List[str]) -> Options {
+    var o = Options { urls: List[str](), headers: List[str](), agent: "howl/0.1.0",
+        output: "", remote: false, head: false, include: false, fail: false,
+        silent: false, show_error: false, writeout: "", dump: "", action: "", problem: "" }
+    var i = 0, operands = false
+    while i < args.len {
+        let arg = args[i]
+        i += 1
+        if operands || !arg.starts_with("-") || arg == "-" {
+            (mut o.urls).push(copy arg)
+            continue
+        }
+        if arg == "--" { operands = true; continue }
+        if arg == "--help" || arg == "--manual" { o.action = "help"; continue }
+        if arg == "--version" { o.action = "version"; continue }
+        if arg == "--http1.1" || arg == "--disable" || arg == "-q" { continue }
+        var keys = copy arg[1..]
+        if arg.starts_with("--") {
+            keys = match arg {
+                "--silent" => "s", "--show-error" => "S", "--head" => "I",
+                "--show-headers" | "--include" => "i", "--fail" => "f",
+                "--remote-name" => "O", "--output" => "o", "--header" => "H",
+                "--user-agent" => "A", "--write-out" => "w", "--dump-header" => "D",
+                _ => { o.problem = "not yet implemented: {arg}"; return o },
+            }
+        }
+        var at = 0
+        while at < keys.len {
+            let k = keys[at..at + 1]
+            at += 1
+            if k == "s" { o.silent = true }
+            else if k == "S" { o.show_error = true }
+            else if k == "I" { o.head = true }
+            else if k == "i" { o.include = true }
+            else if k == "f" { o.fail = true }
+            else if k == "O" { o.remote = true }
+            else if k == "V" { o.action = "version" }
+            else if k == "h" { o.action = "help" }
+            else if k == "o" || k == "H" || k == "A" || k == "w" || k == "D" {
+                var value = ""
+                if at < keys.len { value = copy keys[at..]; at = keys.len }
+                else if i < args.len { value = copy args[i]; i += 1 }
+                else { o.problem = "option -{k}: requires parameter"; return o }
+                if k == "o" { o.output = copy value; o.remote = false }
+                else if k == "H" { (mut o.headers).push(copy value) }
+                else if k == "A" { o.agent = copy value }
+                else if k == "w" { o.writeout = copy value }
+                else { o.dump = copy value }
+            } else { o.problem = "not yet implemented: -{k}"; return o }
+        }
+    }
+    o
+}
