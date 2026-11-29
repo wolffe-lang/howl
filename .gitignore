@@ -1,0 +1,8 @@
+.wolf-bin/
+.downloads/
+target/
+.oracle/
+__pycache__/
+*.pyc
+CLAUDE.md
+.claude/
