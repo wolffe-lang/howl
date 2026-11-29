@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Pin curl's response matrix separately from the truthful status diagnostic."""
+import importlib.util,pathlib,sys,tempfile
+root=pathlib.Path(__file__).resolve().parent.parent
+spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
+binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
+failed=[]
+with tempfile.TemporaryDirectory(prefix='parser-',dir=root/'target') as d:
+ for vi,version in enumerate(('HTTP/1.1','HTTP/1.0','HTTP/1.x','HTTP/9.9')):
+  for si,status in enumerate(('200','XYZ','20','2000')):
+   raw=f'{version} {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'.encode();f.response=lambda row,head=False,raw=raw:raw
+   row=dict(name=f'response-version-{vi}-status-{si}',mode='length',body=b'',args=[])
+   minor=version=='HTTP/1.x';major=version=='HTTP/9.9';badstatus=status in ('XYZ','20')
+   code=1 if minor or major or badstatus else 0
+   expected_oracle=b'' if code==0 else (b'curl: (1) Unsupported HTTP version in response\n' if major else b'curl: (1) Unsupported HTTP/1 subversion in response\n')
+   expected_howl=(f'curl: (1) Malformed HTTP status code: {status}\n'.encode() if badstatus and not minor and not major else expected_oracle)
+   for name,exe,err in [('oracle',oracle,expected_oracle),('howl',binary,expected_howl)]:
+    if name=='oracle' and not oracle.exists():continue
+    base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
+    label=name+'-'+row['name']
+    if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(code,err,''):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
+    else:print('PASS '+label,flush=True)
+raise SystemExit(1 if failed else 0)
