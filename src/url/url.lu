@@ -1,5 +1,6 @@
 // RFC 3986 sections 3 and 5.2.4; curl manual and black-box URL/name rows.
 // den bc1e1ff src/http/url.lu and redirect.lu are design references only.
+/// A cleartext endpoint with a normalized request target and Host authority.
 pub struct Endpoint { host: str, port: int, authority: str, target: str }
 
 fn port_number(s: str) -> int ! {invalid} {
@@ -20,6 +21,7 @@ fn remove_last(s: str) -> str {
     copy s[0..slash]
 }
 
+/// Remove only RFC 3986 dot segments; retain escapes and repeated separators.
 pub fn normalize(path: str) -> str {
     var input = copy path, out = ""
     while input != "" {
@@ -43,6 +45,8 @@ pub fn normalize(path: str) -> str {
     if out == "" then "/" else out
 }
 
+/// Parse an ASCII HTTP endpoint. invalid rejects unsupported or malformed input;
+/// this first-light surface has neither user information nor IPv6. Never traps.
 pub fn parse(text: str) -> Endpoint ! {invalid} {
     if text == "" { return invalid }
     for b in text.bytes() { if b as int <= 32 || b as int > 126 { return invalid } }
@@ -71,6 +75,8 @@ pub fn parse(text: str) -> Endpoint ! {invalid} {
     Endpoint { host: copy host, port: port, authority: authority, target: target }
 }
 
+/// Select the URL filename without query, fragment, or percent decoding.
+/// A trailing slash uses the last directory, or curl_response for the root.
 pub fn remote_name(text: str) -> str {
     let fragment = text.find("#") else text.len
     let prefix = text[0..fragment]
