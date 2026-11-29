@@ -32,8 +32,8 @@ fn writeout(format: str, r: http1.Result, address: str, file: str, head: bool) {
         if c == "%" && at + 1 < format.len {
             let next = format[at + 1..at + 2]
             if next == "%" { fs_write_chunk(fd, "%".bytes()) else |_| {}; at += 2; continue }
-            if next == "{" {
-                let end = format[at + 2..].find("}") else format.len
+            if next == "{{" {
+                let end = format[at + 2..].find("}}") else format.len
                 if end < format.len - at - 2 {
                     let key = format[at + 2..at + 2 + end]
                     if key == "stderr" { fd = 2 }
