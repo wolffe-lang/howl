@@ -34,12 +34,13 @@ pub struct Result {
     header_bytes: int,
     header_count: int,
     connects: int,
+    uploaded: int,
     version: str,
 }
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
 pub fn empty() -> Result {
-    Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0, connects: 0, version: "0" }
+    Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0, connects: 0, uploaded: 0, version: "0" }
 }
 
 /// A lazily opened byte sink; an absent response cannot truncate its output.
@@ -260,19 +261,25 @@ fn write_body(
 pub fn verb(o: options.Options) -> str {
     if o.method != "" { return copy o.method }
     if o.head { return "HEAD" }
+    if body(o) { return "POST" }
     "GET"
 }
+
+/// Whether the -d family's data is sent as a request body (not as a -G query).
+pub fn body(o: options.Options) -> bool { o.posting && !o.get }
 
 /// Construct the exact measured HTTP/1 field order, keeping custom order/duplicates.
 /// User-Agent is howl's published identity exception. Never traps.
 pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
     let method = verb(o)
-    var host = true, agent = true, accept = true
+    var host = true, agent = true, accept = true, length = true, kind = true
     for h in o.headers {
         let key = h.lower()
         if key.starts_with("host:") { host = false }
         if key.starts_with("user-agent:") { agent = false }
         if key.starts_with("accept:") { accept = false }
+        if key.starts_with("content-length:") { length = false }
+        if key.starts_with("content-type:") { kind = false }
     }
     var out = "{method} {endpoint.target} HTTP/1.1\r\n"
     if host { out = "{out}Host: {endpoint.authority}\r\n" }
@@ -282,6 +289,12 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
         // An empty colon field suppresses the default without sending a field.
         let colon = h.find(":") else h.len
         if colon < h.len && h[colon + 1..].trim() != "" { out = "{out}{h}\r\n" }
+    }
+    // A body's fields follow the custom ones; a custom field of the same name
+    // takes its place, and an empty one removes it.
+    if body(o) {
+        if length { out = "{out}Content-Length: {o.data.len}\r\n" }
+        if kind { out = "{out}Content-Type: application/x-www-form-urlencoded\r\n" }
     }
     "{out}\r\n"
 }
@@ -303,6 +316,10 @@ pub fn transfer(
     stats.connects = 1
     defer net_close(fd) else |_| {}
     net_write_bytes(fd, request(o, endpoint).bytes())?
+    if body(o) {
+        net_write_bytes(fd, o.data)?
+        stats.uploaded = o.data.len
+    }
     var status = 0, length = -1, sized = false, chunks = false, ended = false
     loop {
         let first = line(fd)?
