@@ -16,7 +16,7 @@ OD={'od':None}
 
 def cases():
  rows=[]
- def row(name,args,script=None,urls=None,**kw):rows.append(dict(name=name,args=args,script=script or [R()],urls=urls or ['{A}/x'],**kw))
+ def row(name,args,script=None,urls=None,**kw):rows.append(dict(name=name,args=args,script=[R()] if script is None else script,urls=urls or ['{A}/x'],**kw))
  # --output-dir is joined to the -o or -O name with a slash, literally.
  row('od-o',['--output-dir','od','-o','f'],inputs=OD)
  row('od-remote-name',['--output-dir','od','-O'],urls=['{A}/name.txt'],inputs=OD)
@@ -48,12 +48,18 @@ def cases():
  row('create-dirs-empty-reply',['--create-dirs','-o','z/f'],[{'ops':[]}])
  row('create-dirs-dotdot',['--create-dirs','-o','n/../m/f'])
  row('create-dirs-umask077',['--create-dirs','-o','a/b/f'],umask=0o077)
+ row('create-dirs-refused',['--create-dirs','-o','z/f'],[],['{R}/x'],prefix=['-q','-s','--http1.1'])
  # A path that cannot be opened.
  row('create-dirs-nocreate',['-o','a/b/c'])
  row('create-dirs-file-in-way',['--create-dirs','-o','afile/c'],inputs={'afile':b'x'})
  row('create-dirs-file-in-way-warn',['--create-dirs','-o','afile/c'],prefix=NP,inputs={'afile':b'x'})
  row('create-dirs-file-in-way-deep-warn',['--create-dirs','-o','afile/x/c'],prefix=NP,inputs={'afile':b'x'})
  row('o-directory-warn',['-o','od'],prefix=NP,inputs=OD)
+ # The count is the first write's: the status line with -i, the first chunk; with
+ # nothing to write the open fails at the end, 23 without a line of its own.
+ row('create-dirs-nocreate-include-warn',['-i','-o','a/b/c'],prefix=NP)
+ row('create-dirs-nocreate-chunked-warn',['-o','a/b/c'],[b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n'],prefix=NP)
+ row('create-dirs-nocreate-empty-warn',['-o','a/b/c','-w','[%{filename_effective}]'],[R(body=b'')],prefix=NP)
  # A name from Content-Disposition (-J) is joined too; its own directory part is dropped.
  row('J-output-dir',['--output-dir','od','-OJ'],[R(body=b'J',hdrs=NAMED)],inputs=OD)
  row('J-output-dir-create',['--output-dir','new','--create-dirs','-OJ'],[R(body=b'J',hdrs=NAMED)])
