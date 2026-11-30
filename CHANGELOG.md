@@ -48,6 +48,10 @@
   ignores letter case, and refuse two row names equal under case folding.
 - Run every fixture row under umask 022, so captured file modes never depend
   on the runner's umask.
+- Name an `-O` file from a reply's Content-Disposition with `-J`
+  (`--remote-header-name`), as measured: the first lower-case `filename=`, its
+  directory part dropped, refused with exit 23 when empty or already present;
+  and save a retried `-J` download under the name the retry's reply gives.
 - Differ from curl on purpose in four places, each with curl's bytes kept as a
   pinned row: a 206 without Content-Range while resuming exits 33; `-r` with
   `-T` is refused as unsupported; a retry that would resend stdin exits 65; and
