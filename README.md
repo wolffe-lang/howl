@@ -12,7 +12,7 @@ bodies to stdout or a file in bounded chunks, including binary data. The
 measured malformed-framing cases (invalid lengths, chunk sizes or terminators,
 early EOF) fail with the reference's exit status and message. It supports `-o`,
 `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, `-X` (the method word, sent
-verbatim), form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
+verbatim), `-L` with `--max-redirs` and `--post301`/`--post302`/`--post303`, form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
 `--data-urlencode`, `-G` (the data as the query of a GET), uploads with `-T` (a
 file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
@@ -32,7 +32,8 @@ in [DIVERGENCES](docs/DIVERGENCES.md).
 The initial write-out scalars include `http_code`/`response_code`, `http_version`,
 `method`, `size_download`, `size_upload`, `size_header`, `num_headers`,
 `num_connects`, `filename_effective`, `url`, `scheme`, `url.scheme` and
-`urle.scheme` (fourteen scalars in total). Literals, `%%`,
+`urle.scheme` (fourteen scalars in total), with `url_effective`, `redirect_url`
+and `num_redirects` for redirects. Literals, `%%`,
 newline/carriage-return/tab escapes, `%{stderr}` and `%{stdout}` are handled.
 Every other contracted variable or directive is refused by name with exit 2
 before a connection; no empty or invented placeholder value is emitted.
@@ -40,7 +41,7 @@ before a connection; no empty or invented placeholder value is emitted.
 follow-up. Progress/verbose presentation is also explicitly not-yet; ordinary
 reference comparisons use `-sS`, not an assertion about a default progress meter.
 
-TLS, HTTP/2, compression, redirects, retries, resume, authentication,
+TLS, HTTP/2, compression, retries, resume, authentication,
 cookies, proxies, URL globbing and config files are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
 a later breadth milestone. Resume, when available, is by offset and is not an
