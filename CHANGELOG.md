@@ -16,6 +16,9 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Upload a file or chunked stdin with `-T`, appending the file name to a
+  directory URL, and wait for a 100 reply before a body over 1 MiB or of
+  unknown size; refuse `-T` of a directory, `-T .` and `-T` globs as not yet.
 - Post `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
   `--data-urlencode` data, or send it as a query with `-G`; warn when `-d`
   meets `-I`; accept `--no-progress-meter`.
