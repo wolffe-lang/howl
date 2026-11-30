@@ -52,6 +52,11 @@
   (`--remote-header-name`), as measured: the first lower-case `filename=`, its
   directory part dropped, refused with exit 23 when empty or already present;
   and save a retried `-J` download under the name the retry's reply gives.
+- Join `--output-dir` to the `-o`, `-O` or `-J` name with a slash, as given,
+  and with `--create-dirs` make the missing directories of the output and `-D`
+  paths, mode 0750 less the umask, before any connection. A file that cannot
+  be opened is curl's warning and exit 23 with the size of the first write;
+  a directory that cannot be made stops the transfer before any request.
 - Differ from curl on purpose in four places, each with curl's bytes kept as a
   pinned row: a 206 without Content-Range while resuming exits 33; `-r` with
   `-T` is refused as unsupported; a retry that would resend stdin exits 65; and
