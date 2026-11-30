@@ -56,9 +56,11 @@ jobs:
           name: linux-evidence
           path: |
             target/reference.json
+            target/writeout-reference.json
             target/diff-*.json
             target/static/identity.json
             target/memory/results.json
+            target/memory/floor.json
             .oracle/version.txt
             .oracle/signature.log
   macos:
@@ -87,5 +89,6 @@ jobs:
           mkdir -p target/home target/tmp
           export HOME="$PWD/target/home" TMPDIR="$PWD/target/tmp"
           cp target/linux-evidence/target/reference.json target/reference.json
+          cp target/linux-evidence/target/writeout-reference.json target/writeout-reference.json
           tools/fetch-toolchain
           tools/gate macos
