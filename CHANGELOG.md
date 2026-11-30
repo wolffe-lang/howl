@@ -16,6 +16,8 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Refuse a status code that is not exactly three digits, `2000` included,
+  and publish the oracle's bytes for fifteen such tokens.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
   native macOS replay of those captures rather than a system oracle.
