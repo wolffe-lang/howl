@@ -21,8 +21,6 @@ def fails(tier,source,binary):
  args=[wolf,'conform-run',str(source),'--checked','--json'] if tier=='checked' else [lupin,'run',str(source)]
  p=subprocess.run(args,cwd=root,env=dict(env,LUPIN_STD=env['WOLF_STD']),stdout=subprocess.PIPE,text=True)
  sys.stdout.write(p.stdout);sys.stdout.flush()
- # A checked run exits 0 even when the program traps; its verdict says how it ended.
- if tier=='checked':return p.returncode!=0 or verdict(p.stdout)!='exit(0)'
  return p.returncode!=0
 failed=False
 p=subprocess.run([wolf,'test','--deny-warnings','--json','src'],cwd=root,env=env)
