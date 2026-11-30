@@ -1,14 +1,35 @@
+use std.time
 // RFC 9110/9112 framing; curl manual and recorded black-box cases.
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
 use options
 use url
-use std.time
 
 /// Named transport/framing failures, without discarding output already written.
-pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int), Refused(int), BadStatus(str), BadMajor, BadMinor}
+pub error Errors = {
+    closed,
+    timeout,
+    io,
+    invalid,
+    Write,
+    Binary(int),
+    Short(int),
+    BadChunk(int),
+    Rejected(int),
+    Refused(int),
+    BadStatus(str),
+    BadMajor,
+    BadMinor,
+}
 
 /// Transfer counters and the final status; bodies are never stored here.
-pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int, connects: int, version: str }
+pub struct Result {
+    status: int,
+    downloaded: int,
+    header_bytes: int,
+    header_count: int,
+    connects: int,
+    version: str,
+}
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
 pub fn empty() -> Result {
@@ -79,9 +100,13 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
         if b == 59 as byte || b == 13 as byte || b == 10 as byte { break }
         let c = b as int
         var d = -1
-        if c >= 48 && c <= 57 { d = c - 48 }
-        else if c >= 65 && c <= 70 { d = c - 55 }
-        else if c >= 97 && c <= 102 { d = c - 87 }
+        if c >= 48 && c <= 57 {
+            d = c - 48
+        } else if c >= 65 && c <= 70 {
+            d = c - 55
+        } else if c >= 97 && c <= 102 {
+            d = c - 87
+        }
         if d < 0 { return BadChunk(c) }
         if n > (9223372036854775807 - d) / 16 { return invalid }
         n = n * 16 + d
@@ -91,7 +116,13 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
     n
 }
 
-fn write_body(fd: int, mut output: Sink, count: int, protect: bool, mut stats: Result) -> int ! Errors {
+fn write_body(
+    fd: int,
+    mut output: Sink,
+    count: int,
+    protect: bool,
+    mut stats: Result,
+) -> int ! Errors {
     var left = count, done = 0
     loop {
         var took = 0, finished = false, binary_size = 0
@@ -146,7 +177,13 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
 
 /// Stream one cleartext GET/HEAD to output, with optional raw header duplication.
 /// Write, Short and BadChunk preserve their distinct observed curl exit classes.
-pub fn transfer(o: options.Options, endpoint: url.Endpoint, mut output: Sink, mut dump: Sink, mut stats: Result) -> () ! Errors {
+pub fn transfer(
+    o: options.Options,
+    endpoint: url.Endpoint,
+    mut output: Sink,
+    mut dump: Sink,
+    mut stats: Result,
+) -> () ! Errors {
     let began = time.monotonic_ns()
     let fd = net_connect("{endpoint.host}:{endpoint.port}") else |e| match e {
         refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
@@ -166,8 +203,9 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, mut output: Sink, mu
         if words.len < 2 { return BadStatus("") }
         let token = words[1]
         // Keep the measured accepted four-digit spelling until it is ruled.
-        if token == "2000" { status = 200 }
-        else {
+        if token == "2000" {
+            status = 200
+        } else {
             if token.len != 3 { return BadStatus(copy token) }
             status = decimal(token) else |_| { return BadStatus(copy token) }
             if status < 100 { return BadStatus(copy token) }
@@ -185,7 +223,9 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, mut output: Sink, mu
             let decoded = str_from_utf8(field) else ""
             let lower = decoded.lower()
             if lower.starts_with("content-length:") { length = decimal(decoded[15..].trim())? }
-            if lower.starts_with("transfer-encoding:") && lower.contains("chunked") { chunks = true }
+            if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+                chunks = true
+            }
             if block.len > 262144 { return invalid }
         }
         total_headers += block.len
@@ -220,7 +260,9 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, mut output: Sink, mu
                 let cr = octet(fd)?, lf = octet(fd)?
                 if cr != 13 as byte || lf != 10 as byte { return invalid }
             }
-        } else { downloaded = write_body(fd, mut output, length, protect, mut stats)? }
+        } else {
+            downloaded = write_body(fd, mut output, length, protect, mut stats)?
+        }
     }
     stats.downloaded = downloaded
 }

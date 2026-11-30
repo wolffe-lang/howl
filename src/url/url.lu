@@ -25,14 +25,23 @@ fn remove_last(s: str) -> str {
 pub fn normalize(path: str) -> str {
     var input = copy path, out = ""
     while input != "" {
-        if input.starts_with("../") { input = copy input[3..] }
-        else if input.starts_with("./") { input = copy input[2..] }
-        else if input.starts_with("/./") { input = copy input[2..] }
-        else if input == "/." { input = "/" }
-        else if input.starts_with("/../") { input = copy input[3..]; out = remove_last(out) }
-        else if input == "/.." { input = "/"; out = remove_last(out) }
-        else if input == "." || input == ".." { input = "" }
-        else {
+        if input.starts_with("../") {
+            input = copy input[3..]
+        } else if input.starts_with("./") {
+            input = copy input[2..]
+        } else if input.starts_with("/./") {
+            input = copy input[2..]
+        } else if input == "/." {
+            input = "/"
+        } else if input.starts_with("/../") {
+            input = copy input[3..]
+            out = remove_last(out)
+        } else if input == "/.." {
+            input = "/"
+            out = remove_last(out)
+        } else if input == "." || input == ".." {
+            input = ""
+        } else {
             let begin = if input.starts_with("/") then 1 else 0
             var end = input.len
             for i in begin..input.len {
@@ -61,7 +70,9 @@ pub fn parse(text: str) -> Endpoint ! {invalid} {
         if c == "/" || c == "?" || c == "#" { end = i; break }
     }
     let auth = rest[0..end].lower()
-    if auth == "" || auth.contains("@") || auth.contains("[") || auth.contains("]") { return invalid }
+    if auth == "" || auth.contains("@") || auth.contains("[") || auth.contains("]") {
+        return invalid
+    }
     let colon = auth.find(":") else auth.len
     let host = auth[0..colon]
     if host == "" { return invalid }

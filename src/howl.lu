@@ -1,4 +1,5 @@
 //! member: false
+
 // Clean room: RFC 3986, RFC 9110/9112, curl's manual and black-box captures.
 use options
 use url
@@ -35,15 +36,23 @@ fn writeout(format: str, r: http1.Result, address: str, file: str, head: bool) {
         let c = bytes[at]
         if c == 37 as byte && at + 1 < bytes.len {
             let next = bytes[at + 1]
-            if next == 37 as byte { fs_write_chunk(fd, [37 as byte]) else |_| {}; at += 2; continue }
+            if next == 37 as byte {
+                fs_write_chunk(fd, [37 as byte]) else |_| {}
+                at += 2
+                continue
+            }
             if next == 123 as byte {
                 var end = at + 2
                 while end < bytes.len && bytes[end] != 125 as byte { end += 1 }
                 if end < bytes.len {
                     let key = str_from_utf8(bytes[at + 2..end]) else ""
-                    if key == "stderr" { fd = 2 }
-                    else if key == "stdout" { fd = 1 }
-                    else { fs_write_chunk(fd, value(key, r, address, file, head).bytes()) else |_| {} }
+                    if key == "stderr" {
+                        fd = 2
+                    } else if key == "stdout" {
+                        fd = 1
+                    } else {
+                        fs_write_chunk(fd, value(key, r, address, file, head).bytes()) else |_| {}
+                    }
                     at = end + 1
                     continue
                 }
@@ -52,12 +61,19 @@ fn writeout(format: str, r: http1.Result, address: str, file: str, head: bool) {
         if c == 92 as byte && at + 1 < bytes.len {
             let next = bytes[at + 1]
             var escaped = 92 as byte
-            if next == 110 as byte { escaped = 10 as byte }
-            else if next == 114 as byte { escaped = 13 as byte }
-            else if next == 116 as byte { escaped = 9 as byte }
+            if next == 110 as byte {
+                escaped = 10 as byte
+            } else if next == 114 as byte {
+                escaped = 13 as byte
+            } else if next == 116 as byte {
+                escaped = 9 as byte
+            }
             fs_write_chunk(fd, [escaped]) else |_| {}
             at += if escaped == 92 as byte then 1 else 2
-        } else { fs_write_chunk(fd, [c]) else |_| {}; at += 1 }
+        } else {
+            fs_write_chunk(fd, [c]) else |_| {}
+            at += 1
+        }
     }
 }
 
@@ -69,13 +85,22 @@ fn run(o: options.Options) -> int {
         print("TLS, HTTP/2, uploads, redirects and compression are not yet implemented.")
         return 0
     }
-    if o.action == "version" { print("howl 0.1.0\nProtocols: http\nFeatures: streaming HTTP/1.1"); return 0 }
+    if o.action == "version" {
+        print("howl 0.1.0\nProtocols: http\nFeatures: streaming HTTP/1.1")
+        return 0
+    }
     if o.problem != "" { eprint("{options.program()}: {o.problem}"); return 2 }
-    if o.urls.len == 0 { eprint("{options.program()}: try '{options.program()} --help' for more information"); return 2 }
+    if o.urls.len == 0 {
+        eprint("{options.program()}: try '{options.program()} --help' for more information")
+        return 2
+    }
     var result = 0
     for address in o.urls {
         region transfer {
-            let endpoint = url.parse(address) else |_| { diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL"); return 3 }
+            let endpoint = url.parse(address) else |_| {
+                diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
+                return 3
+            }
             let file = if o.remote then url.remote_name(address) else copy o.output
             var output = http1.sink(file)
             defer http1.close_sink(mut output)
@@ -84,16 +109,41 @@ fn run(o: options.Options) -> int {
             var code = 0
             var r = http1.empty()
             http1.transfer(o, endpoint, mut output, mut dump, mut r) else |e| match e {
-                Refused(ms) => { diagnostic(o, 7, "Failed to connect to {endpoint.host}:{endpoint.port} after {ms} ms: Could not connect to server"); code = 7 },
-                Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22 },
-                Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18 },
-                Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23 },
+                Refused(ms) => {
+                    diagnostic(
+                        o,
+                        7,
+                        "Failed to connect to {endpoint.host}:{endpoint.port} after {ms} ms: Could not connect to server",
+                    )
+                    code = 7
+                },
+                Rejected(status) => {
+                    diagnostic(o, 22, "The requested URL returned error: {status}")
+                    code = 22
+                },
+                Short(left) => {
+                    diagnostic(o, 18, "end of response with {left} bytes missing")
+                    code = 18
+                },
+                Binary(size) => {
+                    diagnostic(o, 23, "client returned ERROR on write of {size} bytes")
+                    code = 23
+                },
                 Write => { diagnostic(o, 23, "Failed writing body"); code = 23 },
                 closed => { diagnostic(o, 52, "Empty reply from server"); code = 52 },
-                BadStatus(token) => { diagnostic(o, 1, "Malformed HTTP status code: {token}"); code = 1 },
+                BadStatus(token) => {
+                    diagnostic(o, 1, "Malformed HTTP status code: {token}")
+                    code = 1
+                },
                 BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1 },
-                BadMinor => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1 },
-                invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1 },
+                BadMinor => {
+                    diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
+                    code = 1
+                },
+                invalid => {
+                    diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
+                    code = 1
+                },
                 _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
             }
             if o.writeout != "" { writeout(o.writeout, r, address, file, o.head) }
