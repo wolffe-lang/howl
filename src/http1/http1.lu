@@ -14,6 +14,28 @@ pub fn empty() -> Result {
     Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0, connects: 0, version: "0" }
 }
 
+/// A lazily opened byte sink; an absent response cannot truncate its output.
+pub struct Sink { fd: int, path: str }
+
+/// Select stdout or a named file without opening or truncating that file.
+pub fn sink(path: str) -> Sink {
+    Sink { fd: if path == "" || path == "-" then 1 else -1, path: copy path }
+}
+
+/// A disabled header sink, distinct from the empty stdout spelling.
+pub fn no_sink() -> Sink { Sink { fd: -2, path: "" } }
+
+/// Open a named sink when response processing first permits output.
+pub fn open_sink(mut out: Sink) -> () ! Errors {
+    if out.fd == -1 { out.fd = fs_create(out.path) else |_| { return Write } }
+}
+
+/// Close only a file this sink opened; stdout is borrowed and stays open.
+pub fn close_sink(mut out: Sink) {
+    if out.fd >= 0 && out.path != "" && out.path != "-" { fs_close(out.fd) else |_| {} }
+    out.fd = -2
+}
+
 fn octet(fd: int) -> byte ! Errors {
     var value = 0 as byte
     region scratch {
@@ -34,8 +56,9 @@ fn line(fd: int) -> List[byte] ! Errors {
     }
 }
 
-fn emit(fd: int, bytes: List[byte]) -> () ! Errors {
-    fs_write_chunk(fd, bytes) else |_| { return Write }
+fn emit(mut out: Sink, bytes: List[byte]) -> () ! Errors {
+    open_sink(mut out)?
+    fs_write_chunk(out.fd, bytes) else |_| { return Write }
 }
 
 fn decimal(s: str) -> int ! Errors {
@@ -67,7 +90,7 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
     n
 }
 
-fn write_body(fd: int, output: int, count: int, protect: bool, mut stats: Result) -> int ! Errors {
+fn write_body(fd: int, mut output: Sink, count: int, protect: bool, mut stats: Result) -> int ! Errors {
     var left = count, done = 0
     loop {
         var took = 0, finished = false, binary_size = 0
@@ -84,7 +107,7 @@ fn write_body(fd: int, output: int, count: int, protect: bool, mut stats: Result
             if protect {
                 for b in bytes { if b == 0 as byte { binary_size = bytes.len } }
             }
-            if took > 0 && binary_size == 0 { emit(output, bytes)? }
+            if took > 0 && binary_size == 0 { emit(mut output, bytes)? }
         }
         if binary_size > 0 { return Binary(binary_size) }
         if finished || took == 0 {
@@ -122,7 +145,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
 
 /// Stream one cleartext GET/HEAD to output, with optional raw header duplication.
 /// Write, Short and BadChunk preserve their distinct observed curl exit classes.
-pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: int, mut stats: Result) -> () ! Errors {
+pub fn transfer(o: options.Options, endpoint: url.Endpoint, mut output: Sink, mut dump: Sink, mut stats: Result) -> () ! Errors {
     let fd = net_connect("{endpoint.host}:{endpoint.port}") else |_| { return io }
     stats.connects = 1
     defer net_close(fd) else |_| {}
@@ -163,13 +186,14 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
         total_headers += block.len
         stats.header_bytes = total_headers
         stats.header_count = count
-        if o.include || o.head { emit(output, block)? }
-        if dump >= 0 { emit(dump, block)? }
+        if o.include || o.head { emit(mut output, block)? }
+        if dump.fd != -2 { emit(mut dump, block)? }
         if status >= 200 { break }
     }
     if o.fail && status >= 400 { return Rejected(status) }
+    open_sink(mut output)?
     var downloaded = 0
-    let protect = output == 1 && o.output == "" && !o.remote && (os_isatty(output) else false)
+    let protect = output.fd == 1 && output.path == "" && (os_isatty(1) else false)
     if !o.head && status != 204 && status != 304 {
         if chunks {
             loop {
@@ -182,16 +206,16 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
                         trailer_count += 1
                         stats.header_count = trailer_count
                         stats.header_bytes += trailer.len
-                        if o.include { emit(output, trailer)? }
-                        if dump >= 0 { emit(dump, trailer)? }
+                        if o.include { emit(mut output, trailer)? }
+                        if dump.fd != -2 { emit(mut dump, trailer)? }
                     }
                     break
                 }
-                downloaded += write_body(fd, output, size, protect, mut stats)?
+                downloaded += write_body(fd, mut output, size, protect, mut stats)?
                 let cr = octet(fd)?, lf = octet(fd)?
                 if cr != 13 as byte || lf != 10 as byte { return invalid }
             }
-        } else { downloaded = write_body(fd, output, length, protect, mut stats)? }
+        } else { downloaded = write_body(fd, mut output, length, protect, mut stats)? }
     }
     stats.downloaded = downloaded
 }

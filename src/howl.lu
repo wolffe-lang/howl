@@ -76,19 +76,14 @@ fn run(o: options.Options) -> int {
     for address in o.urls {
         region transfer {
             let endpoint = url.parse(address) else |_| { diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL"); return 3 }
-            var output = 1
             let file = if o.remote then url.remote_name(address) else copy o.output
-            if file != "" && file != "-" {
-                output = fs_create(file) else |_| { diagnostic(o, 23, "Failed writing body"); return 23 }
-            }
-            defer { if output != 1 { fs_close(output) else |_| {} } }
-            var dump = -1
-            if o.dump == "-" { dump = 1 }
-            else if o.dump != "" { dump = fs_create(o.dump) else |_| { diagnostic(o, 23, "Failed writing body"); return 23 } }
-            defer { if dump > 2 { fs_close(dump) else |_| {} } }
+            var output = http1.sink(file)
+            defer http1.close_sink(mut output)
+            var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
+            defer http1.close_sink(mut dump)
             var code = 0
             var r = http1.empty()
-            http1.transfer(o, endpoint, output, dump, mut r) else |e| match e {
+            http1.transfer(o, endpoint, mut output, mut dump, mut r) else |e| match e {
                 Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22 },
                 Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18 },
                 Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23 },
