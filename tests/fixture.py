@@ -249,7 +249,7 @@ def execute(binary,row,base):
  own directories and inputs and for the client, which inherits it: captures
  record modes, so they must not depend on the runner's umask. The caller's
  umask is restored after."""
- before=os.umask(row.get('umask',UMASK))
+ before=os.umask(UMASK)
  try:return execute_row(binary,row,base)
  finally:os.umask(before)
 
