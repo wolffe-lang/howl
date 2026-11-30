@@ -160,6 +160,17 @@ would send stdin again, before any retry notice, with exit 65 and `seek callback
 returned error 2`, the line curl itself gives when a redirect would resend
 stdin. An upload from a file is still sent again, whole, on a retry.
 
+## A retried `-J` download
+
+curl, downloading with `-OJ --retry` when the first reply fails (a 503, say)
+and the retry succeeds with a Content-Disposition name, exits 23 `client
+returned ERROR on write of N bytes` and leaves an empty file named after the
+URL: it had opened that file for the failed reply's body and cannot switch to
+the name the retry gave. With `-f`, where the failed body is never written,
+curl saves the retry's reply under its name and exits 0. Howl does that in every
+case: the retry's reply is the transfer, so it is saved under the name it gives,
+the file the failed attempt wrote is removed, and the exit status is 0.
+
 ## A directory as the upload
 
 curl, given a directory with `-T`, sends a request with an empty body and exits
