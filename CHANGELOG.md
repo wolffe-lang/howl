@@ -11,9 +11,10 @@
   library packages cannot disappear from the live archive.
 - Scan public text by walking the tree, so the check needs no git in the CI
   container, and run the macOS leg on a supported runner label.
-- Retry each snapshot package fetch with growing pauses, report a mirror that
-  never answers as a fetch failure (exit 75) rather than a gate verdict, and
-  cache the CI image by its recipe.
+- Retry each snapshot package fetch with growing pauses and a time bound per
+  attempt, report a mirror that never answers as a fetch failure (exit 75)
+  rather than a gate verdict, give the image step a timeout that outlasts that
+  ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
