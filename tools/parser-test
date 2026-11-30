@@ -21,4 +21,13 @@ with tempfile.TemporaryDirectory(prefix='parser-',dir=root/'target') as d:
     label=name+'-'+row['name']
     if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(code,err,(b'200' if code==0 else b'000').hex()):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
     else:print('PASS '+label,flush=True)
+ # Two spaces leave the status field empty: howl shows it quoted, the oracle names the subversion.
+ raw=b'HTTP/1.1  200 Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n';f.response=lambda row,head=False,raw=raw:raw
+ row=dict(name='response-empty-status-field',mode='length',body=b'',args=['-w','%{response_code}'])
+ for name,exe,err in [('oracle',oracle,b'curl: (1) Unsupported HTTP/1 subversion in response\n'),('howl',binary,b'curl: (1) Malformed HTTP status code: ""\n')]:
+  if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
+  base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
+  label=name+'-'+row['name']
+  if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(1,err,b'000'.hex()):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
+  else:print('PASS '+label,flush=True)
 raise SystemExit(1 if failed else 0)
