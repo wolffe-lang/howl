@@ -137,7 +137,7 @@ fn make_dirs(path: str) -> str {
         if b[i] == 47 as byte {
             let part = path[0..i]
             var made = true
-            fs_create_dir_mode(part, 0o750) else |e| match e {
+            fs_create_dir_mode(part, 0o755) else |e| match e {
                 exists => {},
                 _ => { made = false },
             }
