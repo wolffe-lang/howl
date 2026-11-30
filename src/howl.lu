@@ -37,6 +37,7 @@ fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "filename_effective" { return copy file }
     if key == "url" { return copy address }
     if key == "url_effective" { return copy r.effective }
+    if key == "referer" { return copy r.referer }
     if key == "redirect_url" { return copy r.redirect }
     if key == "num_redirects" { return "{r.redirects}" }
     if key == "scheme" || key == "url.scheme" || key == "urle.scheme" { return "http" }
@@ -199,6 +200,7 @@ fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
         upload: copy hop.upload,
         body: hop.body,
         origin: hop.origin,
+        referer: copy hop.referer,
     }
     if posted && !kept || put {
         next.body = false
@@ -280,6 +282,8 @@ fn fetch(
             return 1
         }
         hop = after(o, hop, r.status)
+        // With ;auto, each later request names the URL it came from.
+        if o.auto_referer { hop.referer = url.without_fragment(current) }
         // stdin was read once and cannot be sent again.
         if hop.body && hop.upload == "-" {
             diagnostic(o, 65, "seek callback returned error 2")
@@ -295,7 +299,7 @@ fn run(o: options.Options) -> int {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
         print(
-            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L",
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL",
         )
         print("TLS, HTTP/2 and compression are not yet implemented.")
         return 0
