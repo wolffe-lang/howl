@@ -17,3 +17,21 @@ for name,exe in [('oracle',oracle),('howl',binary)]:
   if p.returncode!=7 or p.stdout!=b'000' or match is None:print('FAIL '+name+'-refused '+repr((p.returncode,p.stdout,p.stderr)));raise SystemExit(1)
   if int(match[1])>10000:raise SystemExit('FAIL unbounded-loopback-refusal-duration')
   print('PASS '+name+'-refused duration_ms='+match[1].decode(),flush=True)
+# Refusals inside other rows: every byte exact but the duration, which loopback
+# load can move; the expected bytes are the oracle's, measured.
+import importlib.util
+spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
+REFUSED=b'curl: (7) Failed to connect to 127.0.0.1:18782 after N ms: Could not connect to server\n'
+MOVED=b'HTTP/1.1 302 Moved\r\nLocation: http://127.0.0.1:18782/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+ROWS=[('redirect-to-refused',dict(args=['-L'],urls=['{A}/start'],script=[MOVED]),REFUSED,1)]
+failed=[]
+for name,exe in [('oracle',oracle),('howl',binary)]:
+ if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
+ for row,plan,stderr,requests in ROWS:
+  with tempfile.TemporaryDirectory(prefix='refused-',dir=root/'target') as d:r=f.execute(exe,dict(plan,name=row),pathlib.Path(d))
+  err=bytes.fromhex(r['stderr']);durations=[int(n) for n in re.findall(rb'after ([0-9]+) ms',err)]
+  shown=re.sub(rb'after [0-9]+ ms',b'after N ms',err)
+  good=(r['status'],bytes.fromhex(r['stdout']),shown,len(r['requests']),r['unscripted'],r['unused'])==(7,b'',stderr,requests,0,0) and all(n<=10000 for n in durations)
+  print(('PASS ' if good else 'FAIL ')+name+'-'+row+(' durations_ms='+','.join(map(str,durations)) if good else ' '+repr((r['status'],err))),flush=True)
+  if not good:failed.append(row)
+if failed:raise SystemExit(1)
