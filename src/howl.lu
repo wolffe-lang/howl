@@ -89,16 +89,16 @@ fn run(o: options.Options) -> int {
             var code = 0
             var r = http1.empty()
             http1.transfer(o, endpoint, output, dump, mut r) else |e| match e {
-                Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22; () },
-                Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18; () },
-                Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23; () },
-                Write => { diagnostic(o, 23, "Failed writing body"); code = 23; () },
-                closed => { diagnostic(o, 52, "Empty reply from server"); code = 52; () },
-                BadStatus(token) => { diagnostic(o, 1, "Malformed HTTP status code: {token}"); code = 1; () },
-                BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1; () },
-                BadMinor => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; () },
-                invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; () },
-                _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56; () },
+                Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22 },
+                Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18 },
+                Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23 },
+                Write => { diagnostic(o, 23, "Failed writing body"); code = 23 },
+                closed => { diagnostic(o, 52, "Empty reply from server"); code = 52 },
+                BadStatus(token) => { diagnostic(o, 1, "Malformed HTTP status code: {token}"); code = 1 },
+                BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1 },
+                BadMinor => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1 },
+                invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1 },
+                _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
             }
             if o.writeout != "" { writeout(o.writeout, r, address, file, o.head) }
             result = code
