@@ -172,7 +172,7 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
             break
         }
         digits += 1
-        if digits > 17 { return LongChunk }
+        if digits > 16 { return LongChunk }
         if big || n > (9223372036854775807 - d) / 16 { big = true } else { n = n * 16 + d }
     }
     if big { return HugeChunk(str_from_utf8(bytes[0..digits]) else "") }
