@@ -32,6 +32,10 @@ pub struct Options {
     posting: bool,
     /// -G: the data becomes the query of a GET instead of a POST body.
     get: bool,
+    /// -T names in command-line order; the nth goes to the nth URL, "-" is stdin.
+    uploads: List[str],
+    /// How long a request with Expect: 100-continue waits for a reply.
+    expect_ms: int,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -106,6 +110,8 @@ pub fn parse(args: List[str]) -> Options {
         data: List[byte](),
         posting: false,
         get: false,
+        uploads: List[str](),
+        expect_ms: 1000,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -125,7 +131,8 @@ pub fn parse(args: List[str]) -> Options {
         if arg == "--data-ascii" ||
             arg == "--data-binary" ||
             arg == "--data-raw" ||
-            arg == "--data-urlencode" {
+            arg == "--data-urlencode" ||
+            arg == "--expect100-timeout" {
             if i >= args.len {
                 o.problem = "option {arg}: requires parameter"
                 o.hint = true
@@ -133,8 +140,17 @@ pub fn parse(args: List[str]) -> Options {
             }
             let value = copy args[i]
             i += 1
-            add_data(arg, value, mut o)
-            if o.problem != "" { return o }
+            if arg == "--expect100-timeout" {
+                o.expect_ms = milliseconds(value)
+                if o.expect_ms < 0 {
+                    o.problem = "option {arg}: expected a proper numerical parameter"
+                    o.hint = true
+                    return o
+                }
+            } else {
+                add_data(arg, value, mut o)
+                if o.problem != "" { return o }
+            }
             continue
         }
         var keys = copy arg[1..]
@@ -154,6 +170,7 @@ pub fn parse(args: List[str]) -> Options {
                 "--request" => "X",
                 "--data" => "d",
                 "--get" => "G",
+                "--upload-file" => "T",
                 _ => { o.problem = "not yet implemented: {arg}"; return o },
             }
         }
@@ -185,7 +202,8 @@ pub fn parse(args: List[str]) -> Options {
                 k == "w" ||
                 k == "D" ||
                 k == "X" ||
-                k == "d" {
+                k == "d" ||
+                k == "T" {
                 var value = ""
                 if at < keys.len {
                     value = copy keys[at..]
@@ -217,6 +235,9 @@ pub fn parse(args: List[str]) -> Options {
                 } else if k == "d" {
                     add_data("-d", value, mut o)
                     if o.problem != "" { return o }
+                } else if k == "T" {
+                    upload(value, mut o)
+                    if o.problem != "" { return o }
                 } else {
                     o.dump = copy value
                 }
@@ -231,7 +252,54 @@ pub fn parse(args: List[str]) -> Options {
         o.problem = "You can only select one HTTP request method! You asked for both POST (-d, --data) and HEAD (-I, --head)."
         o.warning = true
     }
+    if o.problem == "" && o.uploads.len > 0 && o.head {
+        o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and HEAD (-I, --head)."
+        o.warning = true
+    }
+    if o.problem == "" && o.uploads.len > 0 && o.posting && !o.get {
+        o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and POST (-d, --data)."
+        o.warning = true
+    }
     o
+}
+
+/// Record one -T name for the next URL without a file. "." (stdin read
+/// without blocking), a directory and a glob pattern are not yet supported.
+fn upload(value: str, mut o: Options) {
+    if value == "." {
+        o.problem = "not yet implemented: -T ."
+    } else if value.contains("{{") || value.contains("[") {
+        o.problem = "not yet implemented: -T with a glob pattern"
+    } else if value != "-" && fs_is_dir(value) {
+        o.problem = "not yet implemented: -T of a directory"
+    } else {
+        (mut o.uploads).push(copy value)
+    }
+}
+
+/// A --expect100-timeout value, decimal seconds with an optional fraction, in
+/// milliseconds; 0 means the one-second default and -1 a value that is not a
+/// number. Whole seconds saturate rather than overflow.
+fn milliseconds(value: str) -> int {
+    var whole = 0, part = 0, scale = 100, digits = 0, dot = false
+    for b in value.bytes() {
+        let c = b as int
+        if c == 46 && !dot {
+            dot = true
+            continue
+        }
+        if c < 48 || c > 57 { return -1 }
+        digits += 1
+        if dot {
+            part += (c - 48) * scale
+            scale = scale / 10
+        } else if whole < 1000000000 {
+            whole = whole * 10 + (c - 48)
+        }
+    }
+    if digits == 0 { return -1 }
+    let ms = whole * 1000 + part
+    if ms == 0 then 1000 else ms
 }
 
 /// Print a warning as curl does: the text wrapped at 70 columns after the last
