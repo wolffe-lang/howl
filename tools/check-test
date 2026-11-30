@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run each unit as a real pinned native binary; preserve a named red."""
-import os,pathlib,subprocess,sys,tempfile
+import json,os,pathlib,subprocess,sys,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
 subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
 (root/'target/tests').mkdir(parents=True,exist_ok=True)
@@ -15,7 +15,13 @@ for source in sorted((root/'src').glob('*_test.lu')):
  if p.returncode:print('FAIL '+name,flush=True);failed=True
  else:print('PASS '+name,flush=True)
  for tier,args in [('checked',[str(root/'.wolf-bin/wolf'),'conform-run',str(source),'--checked','--json']),('lupin',[str(root/'.wolf-bin/lupin'),'run',str(source)])]:
-  p=subprocess.run(args,cwd=root,env=dict(env,LUPIN_STD=env['WOLF_STD']))
-  if p.returncode:print('FAIL '+name+'-'+tier,flush=True);failed=True
+  p=subprocess.run(args,cwd=root,env=dict(env,LUPIN_STD=env['WOLF_STD']),stdout=subprocess.PIPE,text=True)
+  sys.stdout.write(p.stdout);sys.stdout.flush()
+  bad=p.returncode!=0
+  # The checked run reports a trap in its verdict and still exits 0.
+  if tier=='checked':
+   try:bad=bad or json.loads(p.stdout.strip().splitlines()[-1]).get('verdict')!='exit(0)'
+   except (ValueError,IndexError,AttributeError):bad=True
+  if bad:print('FAIL '+name+'-'+tier,flush=True);failed=True
   else:print('PASS '+name+'-'+tier,flush=True)
 raise SystemExit(1 if failed else 0)
