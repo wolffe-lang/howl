@@ -349,7 +349,6 @@ fn add_data(option: str, value: str, mut o: Options) {
         piece = copy value.bytes()
     }
     if o.problem != "" { return }
-    if o.posting { (mut o.data).push(38 as byte) }
     for b in piece { (mut o.data).push(b) }
     o.posting = true
 }
