@@ -7,10 +7,8 @@ Measured against the oracle and not yet matched; no agreement row claims them:
 - An obsolete folded header line (one beginning with a space or tab) keeps the
   same body, exit status and header count, but the oracle presents the field
   unfolded with -i ("X-A: 1 continued") while howl passes the received lines
-  through. Only the body/exit row framing-header-folded is compared.
-- "HTTP/1.1  200 OK" (two spaces before the code): both exit 1; the oracle
-  prints its subversion diagnostic and howl reports an empty malformed status
-  code. Not compared until that wording is settled.
+  through. Only the body/exit row framing-header-folded is compared; unfolding
+  is assigned to the options follow-up.
 - Header and chunk-size lines over 64 KiB and header blocks over 256 KiB are
   refused with exit 1; the oracle's limits there are not measured yet.
 

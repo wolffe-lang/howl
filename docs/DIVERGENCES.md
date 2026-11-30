@@ -62,11 +62,20 @@ NAME: (1) Malformed HTTP status code: XYZ
 NAME: (1) Malformed HTTP status code: 20
 ```
 
+Two spaces after the version (`HTTP/1.1  200 Test`) leave the status field
+empty. The oracle prints its subversion diagnostic; howl shows the empty field
+quoted, so the message still names what was wrong:
+
+```
+NAME: (1) Malformed HTTP status code: ""
+```
+
 The same distinction applies after HTTP/1.0. An invalid minor version retains
 curl's subversion diagnostic; an unsupported major retains curl's version
 diagnostic. `tools/parser-test` pins the oracle and howl outputs separately over
-all sixteen combinations of the measured version/status matrix. It also holds
-`%{response_code}` as `000` on these failures. No exit-8 remapping is made.
+all sixteen combinations of the measured version/status matrix, and the empty
+field as `response-empty-status-field`. It also holds `%{response_code}` as
+`000` on these failures. No exit-8 remapping is made.
 
 ## Connection-refusal duration
 
