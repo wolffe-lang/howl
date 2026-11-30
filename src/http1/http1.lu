@@ -40,7 +40,15 @@ pub struct Result {
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
 pub fn empty() -> Result {
-    Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0, connects: 0, uploaded: 0, version: "0" }
+    Result {
+        status: 0,
+        downloaded: 0,
+        header_bytes: 0,
+        header_count: 0,
+        connects: 0,
+        uploaded: 0,
+        version: "0",
+    }
 }
 
 /// A lazily opened byte sink; an absent response cannot truncate its output.
