@@ -21,14 +21,14 @@ fn hex(n: int) -> str {
     out
 }
 
-fn value(key: str, r: http1.Result, address: str, file: str, head: bool) -> str {
+fn value(key: str, r: http1.Result, address: str, file: str, verb: str) -> str {
     if key == "http_code" || key == "response_code" {
         if r.status < 10 { return "00{r.status}" }
         if r.status < 100 { return "0{r.status}" }
         return "{r.status}"
     }
     if key == "http_version" { return copy r.version }
-    if key == "method" { return if head then "HEAD" else "GET" }
+    if key == "method" { return copy verb }
     if key == "size_download" { return "{r.downloaded}" }
     if key == "size_upload" { return "0" }
     if key == "num_connects" { return "{r.connects}" }
@@ -41,7 +41,7 @@ fn value(key: str, r: http1.Result, address: str, file: str, head: bool) -> str 
     ""
 }
 
-fn writeout(format: str, r: http1.Result, address: str, file: str, head: bool) {
+fn writeout(format: str, r: http1.Result, address: str, file: str, verb: str) {
     let bytes = format.bytes()
     var at = 0, fd = 1
     while at < bytes.len {
@@ -63,7 +63,7 @@ fn writeout(format: str, r: http1.Result, address: str, file: str, head: bool) {
                     } else if key == "stdout" {
                         fd = 1
                     } else {
-                        fs_write_chunk(fd, value(key, r, address, file, head).bytes()) else |_| {}
+                        fs_write_chunk(fd, value(key, r, address, file, verb).bytes()) else |_| {}
                     }
                     at = end + 1
                     continue
@@ -101,7 +101,15 @@ fn run(o: options.Options) -> int {
         print("howl 0.1.0\nProtocols: http\nFeatures: streaming HTTP/1.1")
         return 0
     }
-    if o.problem != "" { eprint("{options.program()}: {o.problem}"); return 2 }
+    if o.problem != "" {
+        let name = options.program()
+        eprint("{name}: {o.problem}")
+        // Option errors carry curl's second line, with the invocation name.
+        if o.hint {
+            eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
+        }
+        return 2
+    }
     if o.urls.len == 0 {
         eprint("{options.program()}: try '{options.program()} --help' for more information")
         return 2
@@ -179,7 +187,7 @@ fn run(o: options.Options) -> int {
                 },
                 _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
             }
-            if o.writeout != "" { writeout(o.writeout, r, address, file, o.head) }
+            if o.writeout != "" { writeout(o.writeout, r, address, file, http1.verb(o)) }
             result = code
         }
     }
