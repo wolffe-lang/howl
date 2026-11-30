@@ -36,9 +36,11 @@
 ## Buffer model
 
 Body reads are capped at 65,536 bytes. The body is passed to the sink inside the
-same short region and is not retained in a response object. Header/chunk lines
-have finite metadata bounds; their broader acceptance/limit compatibility needs
-more oracle rows before the complete M1 surface is claimed. Generated large-body
+same short region and is not retained in a response object. Header and chunk
+lines have finite metadata bounds. The `framing-*` rows hold the measured
+acceptance rules for line endings, Content-Length values and lists, chunk-size
+digits and extensions, chunk terminators and early EOF; the exact limits for
+very long lines are still unmeasured (see `tests/not-yet.txt`). Generated large-body
 rows use a fixed 65,536-byte fixture block and retain only counts/RSS/results.
 
 ## Extension boundaries
