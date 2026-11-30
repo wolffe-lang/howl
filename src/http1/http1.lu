@@ -255,10 +255,18 @@ fn write_body(
     done
 }
 
+/// The method word: -X verbatim, else HEAD for -I, else GET. Only the word
+/// changes; -X HEAD still reads a body and -X POST -I still does not.
+pub fn verb(o: options.Options) -> str {
+    if o.method != "" { return copy o.method }
+    if o.head { return "HEAD" }
+    "GET"
+}
+
 /// Construct the exact measured HTTP/1 field order, keeping custom order/duplicates.
 /// User-Agent is howl's published identity exception. Never traps.
 pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
-    let method = if o.head then "HEAD" else "GET"
+    let method = verb(o)
     var host = true, agent = true, accept = true
     for h in o.headers {
         let key = h.lower()
