@@ -48,6 +48,16 @@ pub struct Options {
     referer: str,
     /// -e ending in ";auto": each request after a redirect names the last URL.
     auto_referer: bool,
+    /// --retry: how many times a transient failure is tried again.
+    retries: int,
+    /// --retry-delay in milliseconds; 0 is the doubling backoff.
+    retry_delay_ms: int,
+    /// --retry-max-time in milliseconds; 0 is no limit.
+    retry_max_ms: int,
+    /// --retry-all-errors: retry every failure, not only transient ones.
+    retry_all: bool,
+    /// --retry-connrefused: a refused connection is transient.
+    retry_connrefused: bool,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -60,7 +70,7 @@ pub fn program() -> str {
 
 fn writeout_supported(key: str) -> bool {
     match key {
-        "http_code" | "response_code" | "http_version" | "method" | "size_download" | "size_upload" | "size_header" | "num_headers" | "num_connects" | "filename_effective" | "url" | "scheme" | "url.scheme" | "urle.scheme" | "stderr" | "stdout" | "url_effective" | "redirect_url" | "num_redirects" | "referer" =>
+        "http_code" | "response_code" | "http_version" | "method" | "size_download" | "size_upload" | "size_header" | "num_headers" | "num_connects" | "filename_effective" | "url" | "scheme" | "url.scheme" | "urle.scheme" | "stderr" | "stdout" | "url_effective" | "redirect_url" | "num_redirects" | "referer" | "num_retries" =>
             true,
         _ => false,
     }
@@ -131,6 +141,11 @@ pub fn parse(args: List[str]) -> Options {
         post303: false,
         referer: "",
         auto_referer: false,
+        retries: 0,
+        retry_delay_ms: 0,
+        retry_max_ms: 0,
+        retry_all: false,
+        retry_connrefused: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -150,12 +165,17 @@ pub fn parse(args: List[str]) -> Options {
         if arg == "--post301" { o.post301 = true; continue }
         if arg == "--post302" { o.post302 = true; continue }
         if arg == "--post303" { o.post303 = true; continue }
+        if arg == "--retry-all-errors" { o.retry_all = true; continue }
+        if arg == "--retry-connrefused" { o.retry_connrefused = true; continue }
         if arg == "--data-ascii" ||
             arg == "--data-binary" ||
             arg == "--data-raw" ||
             arg == "--data-urlencode" ||
             arg == "--expect100-timeout" ||
-            arg == "--max-redirs" {
+            arg == "--max-redirs" ||
+            arg == "--retry" ||
+            arg == "--retry-delay" ||
+            arg == "--retry-max-time" {
             if i >= args.len {
                 o.problem = "option {arg}: requires parameter"
                 o.hint = true
@@ -163,7 +183,23 @@ pub fn parse(args: List[str]) -> Options {
             }
             let value = copy args[i]
             i += 1
-            if arg == "--max-redirs" {
+            if arg == "--retry" {
+                o.retries = integer(value)
+                if o.retries < 0 {
+                    let kind = if o.retries == not_a_number() then "proper" else "positive"
+                    o.problem = "option {arg}: expected a {kind} numerical parameter"
+                    o.hint = true
+                    return o
+                }
+            } else if arg == "--retry-delay" || arg == "--retry-max-time" {
+                let ms = duration(value)
+                if ms < 0 {
+                    o.problem = "option {arg}: expected a proper numerical parameter"
+                    o.hint = true
+                    return o
+                }
+                if arg == "--retry-delay" { o.retry_delay_ms = ms } else { o.retry_max_ms = ms }
+            } else if arg == "--max-redirs" {
                 // -1 is no limit; any other negative number is refused.
                 o.max_redirs = integer(value)
                 if o.max_redirs < -1 {
@@ -296,6 +332,12 @@ pub fn parse(args: List[str]) -> Options {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and HEAD (-I, --head)."
         o.warning = true
     }
+    // Whether stdin is sent again, empty, on a retry is not decided yet.
+    if o.problem == "" && o.retries > 0 {
+        for name in o.uploads {
+            if name == "-" { o.problem = "not yet implemented: -T - with --retry" }
+        }
+    }
     if o.problem == "" && o.uploads.len > 0 && o.posting && !o.get {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and POST (-d, --data)."
         o.warning = true
@@ -342,6 +384,13 @@ fn upload(value: str, mut o: Options) {
 /// milliseconds; 0 means the one-second default and -1 a value that is not a
 /// number. Whole seconds saturate rather than overflow.
 fn milliseconds(value: str) -> int {
+    let ms = duration(value)
+    if ms == 0 then 1000 else ms
+}
+
+/// Decimal seconds with an optional fraction, in milliseconds; -1 when the
+/// value is not a number. Whole seconds saturate rather than overflow.
+fn duration(value: str) -> int {
     var whole = 0, part = 0, scale = 100, digits = 0, dot = false
     for b in value.bytes() {
         let c = b as int
@@ -359,8 +408,7 @@ fn milliseconds(value: str) -> int {
         }
     }
     if digits == 0 { return -1 }
-    let ms = whole * 1000 + part
-    if ms == 0 then 1000 else ms
+    whole * 1000 + part
 }
 
 /// Print a warning as curl does: the text wrapped at 70 columns after the last
