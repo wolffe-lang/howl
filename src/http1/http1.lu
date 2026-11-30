@@ -282,7 +282,7 @@ pub fn verb(o: options.Options, upload: str) -> str {
 }
 
 /// Whether a body of `size` bytes (-1 unknown) is large enough for Expect.
-fn large(size: int) -> bool { size == -1 || size > 1048576 }
+fn large(size: int) -> bool { size == -1 || size >= 1048576 }
 
 /// Whether a request with a body of `size` bytes (-1 unknown) waits for a 100
 /// reply: a custom Expect field decides when one is given, else its size does.
