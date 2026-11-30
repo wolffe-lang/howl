@@ -6,28 +6,45 @@ if sys.platform.startswith('linux'):subprocess.run([str(root/'tools/fetch-oracle
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
 failed=[]
+SUB=b'curl: (1) Unsupported HTTP/1 subversion in response\n';MAJOR=b'curl: (1) Unsupported HTTP version in response\n'
+def malformed(token):return b'curl: (1) Malformed HTTP status code: '+token+b'\n'
+def check(d,name,exe,row_name,raw,args,want):
+ if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):return
+ f.response=lambda row,head=False,raw=raw:raw
+ row=dict(name=row_name,mode='length',body=b'',args=args)
+ base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
+ label=name+'-'+row_name;got=(r['status'],bytes.fromhex(r['stderr']),bytes.fromhex(r['stdout']))
+ if got!=want:failed.append(label);print('FAIL '+label+' '+repr(got),flush=True)
+ else:print('PASS '+label,flush=True)
 with tempfile.TemporaryDirectory(prefix='parser-',dir=root/'target') as d:
  for vi,version in enumerate(('HTTP/1.1','HTTP/1.0','HTTP/1.x','HTTP/9.9')):
   for si,status in enumerate(('200','XYZ','20','2000')):
-   raw=f'{version} {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'.encode();f.response=lambda row,head=False,raw=raw:raw
-   row=dict(name=f'response-version-{vi}-status-{si}',mode='length',body=b'',args=['-w','%{response_code}'])
-   minor=version=='HTTP/1.x';major=version=='HTTP/9.9';badstatus=status in ('XYZ','20')
-   code=1 if minor or major or badstatus else 0
-   expected_oracle=b'' if code==0 else (b'curl: (1) Unsupported HTTP version in response\n' if major else b'curl: (1) Unsupported HTTP/1 subversion in response\n')
-   expected_howl=(f'curl: (1) Malformed HTTP status code: {status}\n'.encode() if badstatus and not minor and not major else expected_oracle)
-   for name,exe,err in [('oracle',oracle,expected_oracle),('howl',binary,expected_howl)]:
-    if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
-    base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
-    label=name+'-'+row['name']
-    if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(code,err,(b'200' if code==0 else b'000').hex()):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
-    else:print('PASS '+label,flush=True)
+   raw=f'{version} {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'.encode()
+   minor=version=='HTTP/1.x';major=version=='HTTP/9.9'
+   # The oracle reads three characters and ignores the rest; howl wants exactly three digits.
+   if major:want_oracle=want_howl=(1,MAJOR,b'000')
+   elif minor:want_oracle=want_howl=(1,SUB,b'000')
+   else:
+    want_oracle=(1,SUB,b'000') if status in ('XYZ','20') else (0,b'',b'200')
+    want_howl=(1,malformed(status.encode()),b'000') if status in ('XYZ','20','2000') else (0,b'',b'200')
+   row_name=f'response-version-{vi}-status-{si}'
+   check(d,'oracle',oracle,row_name,raw,['-w','%{response_code}'],want_oracle)
+   check(d,'howl',binary,row_name,raw,['-w','%{response_code}'],want_howl)
  # Two spaces leave the status field empty: howl shows it quoted, the oracle names the subversion.
- raw=b'HTTP/1.1  200 Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n';f.response=lambda row,head=False,raw=raw:raw
- row=dict(name='response-empty-status-field',mode='length',body=b'',args=['-w','%{response_code}'])
- for name,exe,err in [('oracle',oracle,b'curl: (1) Unsupported HTTP/1 subversion in response\n'),('howl',binary,b'curl: (1) Malformed HTTP status code: ""\n')]:
-  if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
-  base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
-  label=name+'-'+row['name']
-  if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(1,err,b'000'.hex()):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)
-  else:print('PASS '+label,flush=True)
+ raw=b'HTTP/1.1  200 Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+ check(d,'oracle',oracle,'response-empty-status-field',raw,['-w','%{response_code}'],(1,SUB,b'000'))
+ check(d,'howl',binary,'response-empty-status-field',raw,['-w','%{response_code}'],(1,malformed(b'""'),b'000'))
+ # Tokens that are not exactly three digits: the oracle's measured bytes beside howl's refusal.
+ accepted=lambda code:(0,b'',b'OK\n'+code+b' '+code+b'\n')
+ TOKENS={b'2001':accepted(b'200'),b'2019':accepted(b'201'),b'3020':accepted(b'302'),b'4040':accepted(b'404'),
+  b'5000':accepted(b'500'),b'9999':accepted(b'999'),b'20000':accepted(b'200'),b'200a':accepted(b'200'),
+  b'2000a':accepted(b'200'),b'200.0':accepted(b'200'),
+  b'1000':(8,b'curl: (8) Invalid status line\n',b'\n100 100\n'),b'1999':(8,b'curl: (8) Invalid status line\n',b'\n199 199\n'),
+  b'0200':(1,b'curl: (1) Unsupported response code in HTTP response\n',b'\n020 020\n'),
+  b'0999':(1,b'curl: (1) Unsupported response code in HTTP response\n',b'\n099 099\n')}
+ for token,want_oracle in TOKENS.items():
+  raw=b'HTTP/1.1 '+token+b' Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
+  args=['-w','\n%{response_code} %{http_code}\n'];row_name='status-token-'+token.decode()
+  check(d,'oracle',oracle,row_name,raw,args,want_oracle)
+  check(d,'howl',binary,row_name,raw,args,(1,malformed(token),b'\n000 000\n'))
 raise SystemExit(1 if failed else 0)
