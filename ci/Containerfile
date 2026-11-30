@@ -8,6 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive HOME=/work/target/home TMPDIR=/work/target/tm
 COPY bootstrap/ca-certificates_20260816ubuntu0.24.04.2_all.deb /pins/bootstrap-ca.deb
 RUN sh -ec ' \
   snapshot=20261129T220000Z; \
+  printf "%s\n" "Acquire::Retries \"5\";" "Acquire::http::Timeout \"60\";" "Acquire::https::Timeout \"60\";" > /etc/apt/apt.conf.d/80-retries; \
   mkdir -p /work/target/home /work/target/tmp /opt/oracle-packages /etc/ssl/certs; \
   for read in 1 2; do printf "%s  %s\n" f9fbacd417b515450b831032cc39d18059e9874e67525679a43c16071dabf9a0 /pins/bootstrap-ca.deb | sha256sum -c -; done; \
   dpkg-deb -x /pins/bootstrap-ca.deb /pins/bootstrap-ca; \
