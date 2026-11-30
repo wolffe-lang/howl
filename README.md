@@ -17,7 +17,7 @@ verbatim), `-L` with `--max-redirs` and `--post301`/`--post302`/`--post303`, `-e
 and `--retry-connrefused`, resumed downloads with `-C` (an offset, or `-` for the
 output file's size) and ranges with `-r`, form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
 `--data-urlencode`, `-G` (the data as the query of a GET), `-J` (with `-O`, the file named by the
-reply's Content-Disposition), uploads with `-T` (a
+reply's Content-Disposition), `--output-dir` and `--create-dirs`, uploads with `-T` (a
 file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
