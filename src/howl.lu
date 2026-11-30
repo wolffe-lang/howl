@@ -144,7 +144,9 @@ fn run(o: options.Options) -> int {
                 Write => { diagnostic(o, 23, "Failed writing body"); code = 23 },
                 closed => { diagnostic(o, 52, "Empty reply from server"); code = 52 },
                 BadStatus(token) => {
-                    diagnostic(o, 1, "Malformed HTTP status code: {token}")
+                    // An empty field is shown quoted so the diagnostic still names it.
+                    let shown = if token == "" then "\"\"" else token
+                    diagnostic(o, 1, "Malformed HTTP status code: {shown}")
                     code = 1
                 },
                 BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1 },
