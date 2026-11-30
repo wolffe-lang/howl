@@ -59,7 +59,7 @@ def cases():
  row('redir-noL-body',[],['{A}/start'],[RD(302,'/end',body=b'moved-body')])
  row('redir-o',['-L','-o','out'],['{A}/start'],[RD(302,'/end',body=b'moved-body'),HA(body=b'end')])
  row('redir-D',['-L','-D','hdrs','-o','out'],['{A}/start'],[RD(302,'/end',body=b'moved-body'),HA(body=b'end')])
- row('redir-I',['-L','-I'],['{A}/start'],[RD(302,'/end'),HA(body=b'end')])
+ row('redir-head-I',['-L','-I'],['{A}/start'],[RD(302,'/end'),HA(body=b'end')])
  row('redir-w',['-L','-w','\n%{num_redirects}|%{url_effective}|%{redirect_url}|%{http_code}|%{num_connects}|%{url}|%{size_download}|%{size_header}|%{num_headers}|%{method}'],
      ['{A}/start'],[RD(302,'/end',body=b'moved-body'),HA(body=b'end')])
  row('redir-noL-w',['-w','\n%{num_redirects}|%{url_effective}|%{redirect_url}'],['{A}/a/x'],[RD(302,'b')])
