@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
-"""Scan explicit public paths, never extracted upstream implementation trees."""
-import pathlib,re,subprocess
+"""Scan every file in the tree except ignored build output; needs no git.
+
+The same walk runs in a checkout, an exported tree or a container without git.
+Directory patterns in .gitignore are skipped at any depth, as git does, and so
+are matching file names; extracted upstream sources live under ignored output.
+"""
+import fnmatch,os,pathlib,re
 root=pathlib.Path(__file__).resolve().parent.parent
-paths=subprocess.check_output(['git','ls-files','-z'],cwd=root).decode().split('\0') if (root/'.git').exists() else [str(p.relative_to(root)) for p in [*root.glob('*.md'),*root.glob('*.toml'),*root.glob('LICENSE*'),*root.glob('.gitignore'),*root.glob('src/**/*.lu'),*root.glob('src/wolf.pkg'),*root.glob('tests/*.py'),*root.glob('tests/*.c'),*root.glob('tests/*.txt'),*root.glob('tools/*'),*root.glob('ci/*'),*root.glob('docs/*.md'),*root.glob('.github/workflows/*')]]
+rules=[l.strip() for l in (root/'.gitignore').read_text().splitlines() if l.strip() and not l.lstrip().startswith('#')]
+skip_dirs={r.rstrip('/') for r in rules if r.endswith('/')}|{'.git'}
+skip_files=[r for r in rules if not r.endswith('/')]+['.git']
 patterns=[r'/'+r'Users/[^/\s]+/',r'/'+r'home/[^/\s]+/',r'R-[A-Za-z0-9]+-[0-9]+',r'\bhw[0-9]{2}\b','Co-'+'Authored-By:','Generated'+' with']
-for name in paths:
- p=root/name
- if not name or not p.is_file():continue
- text=p.read_text(errors='replace')
- if any(re.search(pattern,text) for pattern in patterns):raise SystemExit('public text contains private/process metadata: '+name)
-print('PASS public-text')
+scanned=0
+for folder,dirs,files in os.walk(root):
+ dirs[:]=sorted(d for d in dirs if d not in skip_dirs)
+ for name in sorted(files):
+  if any(fnmatch.fnmatch(name,r) for r in skip_files):continue
+  p=pathlib.Path(folder)/name
+  if p.is_symlink() or not p.is_file():continue
+  text=p.read_text(errors='replace');scanned+=1
+  if any(re.search(pattern,text) for pattern in patterns):raise SystemExit('public text contains private/process metadata: '+str(p.relative_to(root)))
+if scanned==0:raise SystemExit('public-text scanned no files')
+print(f'PASS public-text files={scanned}')
