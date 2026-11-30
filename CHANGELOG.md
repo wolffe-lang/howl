@@ -48,6 +48,10 @@
   ignores letter case, and refuse two row names equal under case folding.
 - Run every fixture row under umask 022, so captured file modes never depend
   on the runner's umask.
+- Differ from curl on purpose in four places, each with curl's bytes kept as a
+  pinned row: a 206 without Content-Range while resuming exits 33; `-r` with
+  `-T` is refused as unsupported; a retry that would resend stdin exits 65; and
+  a directory given to `-T` fails as a missing file does.
 - Resume with `-C`/`--continue-at` from an offset or the output file's size,
   appending what a 206 continues and stopping with exit 33 when a reply cannot
   continue the file, and send `-r`/`--range` values as given; refuse a 206
