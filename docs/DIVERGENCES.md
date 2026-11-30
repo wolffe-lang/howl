@@ -107,7 +107,9 @@ These are not divergences, and remain discoverable here:
 - Retries treat 408, 429, 500, 502, 503, 504, 522 and 524 as transient, as the
   manual lists. Retries arrive in the next option milestone.
 - An upload of more than 1,048,576 bytes, or of unknown length, sends
-  `Expect: 100-continue`; smaller uploads do not. Uploads arrive later.
+  `Expect: 100-continue`; smaller uploads do not. The body waits up to one second
+  (`--expect100-timeout`) for a reply: a 100 or no reply sends it, and a final
+  response in its place ends the transfer with that response.
 - On a redirect, explicit Authorization and Cookie fields are kept for the same
   scheme, host and port. They are dropped when the host or the port changes, as
   measured, and will be dropped on a scheme change too. Redirects arrive in the
