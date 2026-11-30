@@ -39,9 +39,19 @@ def refuse(name,extra,stderr):
   p=subprocess.run([str(exe),'-q','-sS','--http1.1',*extra,'http://127.0.0.1:18782/not-contacted'],env=env,cwd=work,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
   if (p.returncode,p.stdout,p.stderr)!=(2,b'',stderr):failed.append(name);print('FAIL '+name+' '+repr((p.returncode,p.stdout,p.stderr)),flush=True)
   else:print('PASS '+name,flush=True)
+def oracle_scripted(name,row,want):
+ # Pinned oracle bytes for a scripted row howl refuses: exit, output and each request's first line and body.
+ with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
+  r=f.execute(oracle,row,pathlib.Path(d))
+  got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']),[(bytes.fromhex(q['head']).split(b'\r\n')[0],bytes.fromhex(q['body'])) for q in r['requests']])
+  if got!=want:failed.append(name);print('FAIL '+name+' '+repr(got),flush=True)
+  else:print('PASS '+name,flush=True)
 if (sys.platform.startswith('linux') and oracle.exists()):
  for alias in ('curl','howl','other-client'):check('oracle-fixed-prefix-'+alias,oracle,alias,'empty',[],52,b'curl: (52) Empty reply from server\n')
  if pathlib.Path('/dev/full').exists():check('oracle-full-disk-double-prefix',oracle,'curl','length',['-o','/dev/full'],23,b'curl: curl: (23) Failed writing body\n')
+ # Pinned only until stdin on a retry is decided: the oracle sends it again, empty.
+ bad=b'HTTP/1.1 503 Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad';good=b'HTTP/1.1 200 Test\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngood'
+ oracle_scripted('oracle-retry-stdin-upload',dict(name='retry-stdin',args=['--retry','1','-T','-'],urls=['{A}/x'],stdin=b'xyz',script=[bad,good]),(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'3\r\nxyz\r\n0\r\n\r\n'),(b'PUT /x HTTP/1.1',b'0\r\n\r\n')]))
  # Pinned only until -T of a directory is decided; howl refuses it as not yet.
  check('oracle-upload-directory',oracle,'curl','length',['-T','adir'],0,b'',stdout=b'a\0b\xffc',request=b'PUT /policy HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n')
 for alias in ('curl','howl','other-client'):
@@ -59,6 +69,6 @@ def scripted(name,location,code,stderr):
   else:print('PASS '+name,flush=True)
 scripted('redirect-https-not-supported',b'https://127.0.0.1:18781/b',1,b'curl: (1) Protocol "https" not supported (in redirect)\n')
 scripted('redirect-credentials-not-yet',b'http://user:secret@127.0.0.1:18780/u',2,b'curl: not yet implemented: credentials in a redirect target\n')
-for name,extra,what in [('upload-directory-not-yet',['-T','adir'],'-T of a directory'),('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern')]:
+for name,extra,what in [('upload-directory-not-yet',['-T','adir'],'-T of a directory'),('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern'),('retry-stdin-upload-not-yet',['--retry','1','-T','-'],'-T - with --retry')]:
  refuse(name,extra,('howl: not yet implemented: '+what+'\n').encode())
 raise SystemExit(1 if failed else 0)
