@@ -15,15 +15,20 @@
   `Result` carries counters, never a body. Each network body read and output
   write lives in a short scratch region. Only scalar counters cross that region;
   a payload-carrying error is constructed after leaving it.
-- `tests/fixture.py`: a scripted raw-socket loopback server. It records the full
-  GET/HEAD request before sending literal responses and creates byte captures.
+- `tests/fixture.py`: raw-socket loopback servers and the row harness. A plain
+  row gets one literal reply on one connection; a scripted row is served by
+  listeners on 127.0.0.1:18780 and :18781 that share one ordered script and
+  record every request's head and body with its listener and connection, so
+  redirects, retries, uploads and connection reuse are compared byte for byte.
   Body fixtures are small; the independent memory generator never stores 4 GiB.
+- `tests/cases/`: one file per case family, each with its `cases()`.
 - `tools/oracle`: the pinned Linux oracle or strict immutable-capture replay.
-- `tests/captures/`: the pinned oracle's committed byte captures, replayed on
+- `tests/captures/`: the pinned oracle's committed byte captures, one per family, replayed on
   macOS; `tools/capture-check` holds them equal to a fresh Linux capture.
 - `tools/policy-test`, `tools/parser-test`: separate exact oracle/policy outputs
   for published differences; they do not weaken ordinary byte comparisons.
-- `tools/fixture-test`: script construction and stale-capture rejection.
+- `tools/fixture-test`: named checks of the scripted server, the row plan and
+  stale-capture rejection, driven by a raw-socket client without curl or howl.
 - `tools/check-test`: checked, native and interpreter unit execution. A checked
   run is judged by its verdict, since it exits 0 even when the program traps;
   `tests/units/trap_control.lu` traps on purpose and must fail in every tier.
