@@ -16,6 +16,9 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Post `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
+  `--data-urlencode` data, or send it as a query with `-G`; warn when `-d`
+  meets `-I`; accept `--no-progress-meter`.
 - Send the `-X`/`--request` method word verbatim, report it in
   `%{method}`, and follow option errors with the usage line.
 - Serve scripted rows from two loopback listeners sharing one ordered
