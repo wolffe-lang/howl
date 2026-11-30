@@ -18,6 +18,11 @@
 - Show an empty status field quoted in the malformed-status diagnostic.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Follow redirects with `-L`, `--max-redirs` and `--post301`/`--post302`/
+  `--post303`, resolving each Location against the URL it came from and
+  keeping custom Authorization, Cookie and Host fields on the first host and
+  port; report `url_effective`, `redirect_url` and `num_redirects`. A custom
+  Host field takes the Host position, and keeps the case it was given in.
 - Upload a file or chunked stdin with `-T`, appending the file name to a
   directory URL, and wait for a 100 reply before a body over 1 MiB or of
   unknown size; refuse `-T` of a directory, `-T .` and `-T` globs as not yet.
