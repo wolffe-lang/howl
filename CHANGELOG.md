@@ -48,6 +48,10 @@
   ignores letter case, and refuse two row names equal under case folding.
 - Run every fixture row under umask 022, so captured file modes never depend
   on the runner's umask.
+- Resume with `-C`/`--continue-at` from an offset or the output file's size,
+  appending what a 206 continues and stopping with exit 33 when a reply cannot
+  continue the file, and send `-r`/`--range` values as given; refuse a 206
+  without Content-Range while resuming, and `-r` with `-T`, as not yet.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
   native macOS replay of those captures rather than a system oracle.
