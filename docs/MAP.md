@@ -29,6 +29,8 @@
   `tests/rss-child.c` is only a small measurement launcher, not application code.
   The control row records the post-exec fork's floor separately from the
   launcher's inherited high-water mark.
+- `tools/public-text`: walks the tree, skipping `.gitignore`'s output, so it
+  scans the same files in a checkout, an exported tree or a container without git.
 - `tools/gate`: named leaves with every exit visible; failed dependencies remain
   red, not successful skips. `ci/Containerfile` supplies oracle build tools;
   `.github/workflows/ci.yml` selects the Linux PR or full Linux/macOS tier.
