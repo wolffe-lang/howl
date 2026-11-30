@@ -27,6 +27,10 @@ pub error Errors = {
     BadEncoding,
     Unfinished,
     Unreadable(str),
+    /// Resuming, the reply cannot continue the file: exit 33.
+    Unresumable,
+    /// Resuming, a 206 without Content-Range: not decided yet.
+    NoRange,
 }
 
 /// Transfer counters and the final status; bodies are never stored here.
@@ -91,6 +95,10 @@ pub struct Hop {
     origin: bool,
     /// The Referer field from -e, empty for none.
     referer: str,
+    /// The Range field's value ("bytes=3-"), empty for none.
+    range: str,
+    /// The byte offset a resume continues from, 0 when not resuming.
+    offset: int,
 }
 
 /// The first request for a URL given the -T name it uploads.
@@ -101,6 +109,8 @@ pub fn first(o: options.Options, upload: str) -> Hop {
         body: upload != "" || body(o),
         origin: true,
         referer: copy o.referer,
+        range: "",
+        offset: 0,
     }
 }
 
@@ -124,26 +134,47 @@ fn private(field: str) -> bool {
 }
 
 /// A lazily opened byte sink; an absent response cannot truncate its output.
-pub struct Sink { fd: int, path: str }
+/// An appending sink (for -C) adds to the file; on a retry it is cut back to
+/// `keep` bytes, or kept whole when `keep` is -1.
+pub struct Sink { fd: int, path: str, append: bool, keep: int }
 
 /// Select stdout or a named file without opening or truncating that file.
 pub fn sink(path: str) -> Sink {
-    Sink { fd: if path == "" || path == "-" then 1 else -1, path: copy path }
+    Sink {
+        fd: if path == "" || path == "-" then 1 else -1,
+        path: copy path,
+        append: false,
+        keep: -1,
+    }
+}
+
+/// A named file that a resumed transfer appends to.
+pub fn resume_sink(path: str, keep: int) -> Sink {
+    Sink { fd: -1, path: copy path, append: true, keep: keep }
 }
 
 /// A disabled header sink, distinct from the empty stdout spelling.
-pub fn no_sink() -> Sink { Sink { fd: -2, path: "" } }
+pub fn no_sink() -> Sink { Sink { fd: -2, path: "", append: false, keep: -1 } }
 
 /// Open a named sink when response processing first permits output.
 pub fn open_sink(mut out: Sink) -> () ! Errors {
-    if out.fd == -1 { out.fd = fs_create(out.path) else |_| { return Write } }
+    if out.fd != -1 { return }
+    if out.append {
+        out.fd = fs_open_mode(out.path, 2) else |_| { return Write }
+    } else {
+        out.fd = fs_create(out.path) else |_| { return Write }
+    }
 }
 
 /// Before another attempt: a file sink is closed and written afresh when
-/// output next arrives; stdout keeps what every attempt wrote.
+/// output next arrives, an appending one first cut back to its `keep`; stdout
+/// keeps what every attempt wrote.
 pub fn restart_sink(mut out: Sink) {
     if out.path != "" && out.path != "-" {
-        if out.fd >= 0 { fs_close(out.fd) else |_| {} }
+        if out.fd >= 0 {
+            if out.append && out.keep >= 0 { fs_truncate(out.fd, out.keep) else |_| {} }
+            fs_close(out.fd) else |_| {}
+        }
         out.fd = -1
     }
 }
@@ -309,6 +340,29 @@ fn status_code(first: List[byte], mut stats: Result) -> int ! Errors {
     status
 }
 
+/// The first byte position of a Content-Range value, -1 when none parses:
+/// "bytes 3-5/6", "3-5/6" and "BYTES 3-5/6" all give 3, "bytes abc" none.
+fn range_start_of(field: List[byte], from: int, n: int) -> int {
+    var at = from
+    while at < n && blank(field[at]) { at += 1 }
+    if at + 5 <= n {
+        let word = (str_from_utf8(field[at..at + 5]) else "").lower()
+        if word == "bytes" { at += 5 }
+    }
+    while at < n && blank(field[at]) { at += 1 }
+    var value = -1
+    while at < n && field[at] as int >= 48 && field[at] as int <= 57 {
+        let d = field[at] as int - 48
+        if value < 0 {
+            value = d
+        } else if value < 100000000000000000 {
+            value = value * 10 + d
+        }
+        at += 1
+    }
+    value
+}
+
 fn write_body(
     fd: int,
     mut output: Sink,
@@ -382,7 +436,7 @@ pub fn body(o: options.Options) -> bool { o.posting && !o.get }
 pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) -> str {
     let method = hop.word
     var host = true, agent = true, accept = true, length = true, kind = true
-    var coding = true, expect = true, refer = true
+    var coding = true, expect = true, refer = true, ranged = true
     for h in o.headers {
         if !hop.origin && private(h) { continue }
         let key = h.lower()
@@ -394,6 +448,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
         if key.starts_with("transfer-encoding:") { coding = false }
         if key.starts_with("expect:") { expect = false }
         if key.starts_with("referer:") { refer = false }
+        if key.starts_with("range:") { ranged = false }
     }
     var out = "{method} {endpoint.target} HTTP/1.1\r\n"
     if host { out = "{out}Host: {endpoint.authority}\r\n" }
@@ -401,6 +456,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
     for h in o.headers {
         if hop.origin && h.lower().starts_with("host:") && keeps(h) { out = "{out}{h}\r\n" }
     }
+    if ranged && hop.range != "" { out = "{out}Range: {hop.range}\r\n" }
     if agent && o.agent != "" { out = "{out}User-Agent: {o.agent}\r\n" }
     if accept { out = "{out}Accept: */*\r\n" }
     if refer && hop.referer != "" { out = "{out}Referer: {hop.referer}\r\n" }
@@ -531,6 +587,7 @@ pub fn transfer(
         if !pending { send_body(fd, o, source, size, mut stats)? }
     }
     var status = 0, length = -1, sized = false, chunks = false, ended = false
+    var has_range = false, range_start = -1
     loop {
         let first = line(fd)?
         status = status_code(first, mut stats)?
@@ -547,6 +604,8 @@ pub fn transfer(
         length = -1
         sized = false
         chunks = false
+        has_range = false
+        range_start = -1
         loop {
             let field = line(fd) else |e| match e {
                 closed => { ended = true; List[byte]() },
@@ -570,6 +629,10 @@ pub fn transfer(
                 if named(field, "location:") {
                     stats.locations += 1
                     if stats.locations == 1 { stats.location = url.location_text(field, 9, n) }
+                }
+                if named(field, "content-range:") && !has_range {
+                    has_range = true
+                    range_start = range_start_of(field, 14, n)
                 }
                 if named(field, "retry-after:") {
                     stats.retry_after = str_from_utf8(field[12..n]) else ""
@@ -597,6 +660,19 @@ pub fn transfer(
     }
     if o.fail && status >= 400 { return Rejected(status) }
     if follow && status >= 300 && status <= 399 && stats.location != "" { return }
+    // Resuming (measured): a 416, or any reply but a 206 whose length is what
+    // the file already holds, ends with nothing written; a 206 must not start
+    // anywhere else; every other reply cannot continue the file.
+    if hop.offset > 0 {
+        if status == 416 { return }
+        if status == 206 {
+            if !has_range { return NoRange }
+            if range_start >= 0 && range_start != hop.offset { return Unresumable }
+        } else {
+            if sized && length == hop.offset { return }
+            return Unresumable
+        }
+    }
     open_sink(mut output)?
     var downloaded = 0
     let protect = output.fd == 1 && output.path == "" && (os_isatty(1) else false)

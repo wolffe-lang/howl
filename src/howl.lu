@@ -108,6 +108,14 @@ fn with_query(address: str, data: List[byte]) -> str {
     "{base}?{query}"
 }
 
+/// Where an attempt resumes: the output file's size for -C - (0 without a
+/// file), the -C offset otherwise; 0 is no resume.
+fn resume_offset(o: options.Options, file: str) -> int {
+    if !o.resume_auto { return o.resume_at }
+    if file == "" || file == "-" { return 0 }
+    fs_size(file) else 0
+}
+
 /// The file a URL's body is written to, "" for stdout: the remote name with
 /// -O, else the -o file. Every later rule for naming output (pairing with
 /// several URLs, --output-dir, -J, a glob's #N) belongs here.
@@ -213,6 +221,17 @@ fn exchange(
             diagnostic(o, 26, "Failed to open/read local data from file/application")
             code = 26
         },
+        Unresumable => {
+            diagnostic(o, 33, "HTTP server does not seem to support byte ranges. Cannot resume.")
+            code = 33
+        },
+        NoRange => {
+            // What a resume does with a 206 that names no range is not decided yet.
+            eprint(
+                "{options.program()}: not yet implemented: a 206 reply without Content-Range when resuming",
+            )
+            code = 2
+        },
         _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
     }
     code
@@ -234,6 +253,8 @@ fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
         body: hop.body,
         origin: hop.origin,
         referer: copy hop.referer,
+        range: copy hop.range,
+        offset: hop.offset,
     }
     if posted && !kept || put {
         next.body = false
@@ -244,11 +265,14 @@ fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
 
 /// One attempt at a URL: its request, then each redirect -L follows. A 3xx
 /// with a Location is followed; any response's Location not followed is
-/// reported as %{redirect_url}. Returns the exit status, 0 on success.
+/// reported as %{redirect_url}. `offset` is where a resume continues, 0 for
+/// none; every request of the chain sends the same Range. Returns the exit
+/// status, 0 on success.
 fn fetch(
     o: options.Options,
     address: str,
     upload: str,
+    offset: int,
     mut output: http1.Sink,
     mut dump: http1.Sink,
     mut r: http1.Result,
@@ -257,6 +281,14 @@ fn fetch(
     r.effective = copy current
     let start = url.parse(address) else |_| { return 3 }
     var hop = http1.first(o, upload)
+    hop.offset = offset
+    hop.range = if offset > 0 {
+        "bytes={offset}-"
+    } else if o.range != "" {
+        "bytes={o.range}"
+    } else {
+        ""
+    }
     r.method = copy hop.word
     loop {
         let endpoint = url.parse(current) else |_| {
@@ -332,7 +364,7 @@ fn run(o: options.Options) -> int {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
         print(
-            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N",
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N -C OFFSET -r RANGE",
         )
         print("TLS, HTTP/2 and compression are not yet implemented.")
         return 0
@@ -379,7 +411,23 @@ fn run(o: options.Options) -> int {
                 return 3
             }
             let file = output_for(o, address)
-            var output = http1.sink(file)
+            let named = file != "" && file != "-"
+            // -C 0 is no resume; an upload cannot be resumed at all.
+            let resuming = o.resume_auto || o.resume_at > 0
+            if resuming && (upload != "" || http1.body(o)) {
+                diagnostic(o, 43, "HTTP upload cannot be resumed")
+                return 43
+            }
+            // A resumed file is appended to; on a retry -C - continues from
+            // what it holds, while -C N is cut back to its size before.
+            var before = 0
+            if named { before = fs_size(file) else 0 }
+            let keep = if o.resume_auto then -1 else before
+            var output = if resuming && named {
+                http1.resume_sink(file, keep)
+            } else {
+                http1.sink(file)
+            }
             defer http1.close_sink(mut output)
             var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
             defer http1.close_sink(mut dump)
@@ -387,7 +435,15 @@ fn run(o: options.Options) -> int {
             let began = time.monotonic_ns()
             var code = 0, done = 0
             loop {
-                code = fetch(o, address, upload, mut output, mut dump, mut r)
+                code = fetch(
+                    o,
+                    address,
+                    upload,
+                    resume_offset(o, file),
+                    mut output,
+                    mut dump,
+                    mut r,
+                )
                 let problem = transient(o, code, r)
                 if problem == "" { break }
                 let elapsed = (time.monotonic_ns() - began) / 1000000
