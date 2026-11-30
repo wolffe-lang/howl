@@ -19,7 +19,8 @@ def HA(status=200,body=b'OK',hdrs=(),reason='Test'):
 def RD(code,loc,body=b'',hdrs=()):return HA(code,body,[('Location',loc),*hdrs],'Moved')
 
 # Locations are literal bytes; only args and urls expand placeholders.
-A='http://127.0.0.1:18780';B='http://127.0.0.1:18781';L='http://localhost:18780';REFUSED='http://127.0.0.1:18782'
+A='http://127.0.0.1:18780';B='http://127.0.0.1:18781';L='http://localhost:18780'
+# A redirect to a refused port is in tools/connect-test, where its duration may differ.
 AUTH=['-H','Authorization: Bearer public-fixture-marker','-H','Cookie: fixture=public','-H','X-Public: yes','-A','agent/1']
 
 def cases():
@@ -80,7 +81,6 @@ def cases():
  for code in (302,307,308):
   row(f'replay-{code}-T-stdin',['-L','-T','-'],['{A}/start'],[RD(code,'/end'),HA(body=b'end')],stdin=b'xyz')
  row('replay-303-T-stdin',['-L','-T','-'],['{A}/start'],[RD(303,'/end'),HA(body=b'end')],stdin=b'xyz')
- row('redir-to-refused',['-L'],['{A}/start'],[RD(302,REFUSED+'/x')])
  row('redir-two-urls',['-L','-w','%{num_redirects} '],['{A}/one','{A}/two'],[RD(302,'/end1'),HA(body=b'1'),RD(302,'/end2'),HA(body=b'2')])
  row('redir-noL-location-header',['-i'],['{A}/start'],[RD(301,'/end',body=b'x')])
  row('redir-no-location-L',['-L'],['{A}/start'],[R(301,b'nolocation')])
