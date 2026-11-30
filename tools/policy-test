@@ -2,9 +2,10 @@
 """Pin deliberate identity/write-error differences and terminal byte policy."""
 import hashlib,importlib.util,os,pathlib,pty,select,subprocess,sys,tempfile,tomllib,tty
 root=pathlib.Path(__file__).resolve().parent.parent
+if sys.platform.startswith('linux'):subprocess.run([str(root/'tools/fetch-oracle'),'--verify'],check=True)
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 args=sys.argv[1:];binary=pathlib.Path(args[0] if args else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
-if oracle.exists() and hashlib.sha256(oracle.read_bytes()).hexdigest()!=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']['binary_sha256']:raise SystemExit('oracle digest mismatch')
+if (sys.platform.startswith('linux') and oracle.exists()) and hashlib.sha256(oracle.read_bytes()).hexdigest()!=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']['binary_sha256']:raise SystemExit('oracle digest mismatch')
 (root/'target').mkdir(exist_ok=True);failed=[]
 def check(name,program,alias,mode,extra,code,stderr,stdout=b'',terminal=False):
  with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
@@ -29,7 +30,7 @@ def check(name,program,alias,mode,extra,code,stderr,stdout=b'',terminal=False):
   if (p.returncode,out,err)!=(code,stdout,stderr):
    failed.append(name);print('FAIL '+name+' '+repr((p.returncode,out,err)),flush=True)
   else:print('PASS '+name,flush=True)
-if oracle.exists():
+if (sys.platform.startswith('linux') and oracle.exists()):
  for alias in ('curl','howl','other-client'):check('oracle-fixed-prefix-'+alias,oracle,alias,'empty',[],52,b'curl: (52) Empty reply from server\n')
  if pathlib.Path('/dev/full').exists():check('oracle-full-disk-double-prefix',oracle,'curl','length',['-o','/dev/full'],23,b'curl: curl: (23) Failed writing body\n')
 for alias in ('curl','howl','other-client'):

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build the signed behavioral oracle without reading implementation files."""
-import hashlib,os,pathlib,shutil,subprocess,tarfile,tomllib,urllib.request
+import hashlib,os,pathlib,shutil,subprocess,sys,tarfile,time,tomllib,urllib.request
 root=pathlib.Path(__file__).resolve().parent.parent
 pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
+if sys.argv[1:] not in ([],['--verify']):raise SystemExit('usage: fetch-oracle [--verify]')
 if str(root)!='/work':raise SystemExit('build the oracle only inside its pinned container at /work')
 def sha(p):return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
 exe=pathlib.Path('/opt/howl-oracle/bin/curl')
@@ -10,11 +11,17 @@ for library,filename in [('libssl','libssl.so.3'),('libcrypto','libcrypto.so.3')
  if sha(pathlib.Path('/usr/lib/x86_64-linux-gnu')/filename)!=pin[library+'_sha256']:raise SystemExit('oracle runtime library differs: '+library)
 if exe.exists() and sha(exe)==pin['binary_sha256']:
  print('PASS oracle-executable-identity');raise SystemExit(0)
+if sys.argv[1:]:raise SystemExit('missing/changed oracle; stage it explicitly before running rows')
 cache=root/'.oracle';cache.mkdir(exist_ok=True);downloads=cache/'downloads';downloads.mkdir(exist_ok=True)
 def get(url,name):
  p=downloads/name
- with urllib.request.urlopen(url,timeout=90) as r,open(p,'wb') as f:shutil.copyfileobj(r,f)
- return p
+ for attempt in range(4):
+  try:
+   with urllib.request.urlopen(url,timeout=90) as r,open(p,'wb') as f:shutil.copyfileobj(r,f)
+   return p
+  except OSError:
+   if attempt==3:raise
+   time.sleep(2**attempt)
 archive=get(pin['url'],'curl.tar.gz')
 if sha(archive)!=pin['sha256']:raise SystemExit('oracle source digest mismatch')
 sig=get(pin['sig_url'],'curl.asc');key=get('https://daniel.haxx.se/mykey.asc','signer.asc')

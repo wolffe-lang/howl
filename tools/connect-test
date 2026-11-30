@@ -2,11 +2,12 @@
 """Only the named millisecond duration may differ for loopback refusal."""
 import os,pathlib,re,socket,subprocess,sys,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
+if sys.platform.startswith('linux'):subprocess.run([str(root/'tools/fetch-oracle'),'--verify'],check=True)
 binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
 s=socket.socket();s.bind(('127.0.0.1',18782));s.close()
 (root/'target').mkdir(exist_ok=True)
 for name,exe in [('oracle',oracle),('howl',binary)]:
- if name=='oracle' and not oracle.exists():continue
+ if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
  with tempfile.TemporaryDirectory(prefix='refused-',dir=root/'target') as d:
   home=pathlib.Path(d);alias=home/'curl';alias.symlink_to(exe)
   env={'PATH':'/usr/bin:/bin','HOME':str(home),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}

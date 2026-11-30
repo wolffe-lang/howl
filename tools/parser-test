@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Pin curl's response matrix separately from the truthful status diagnostic."""
-import importlib.util,pathlib,sys,tempfile
+import importlib.util,pathlib,subprocess,sys,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
+if sys.platform.startswith('linux'):subprocess.run([str(root/'tools/fetch-oracle'),'--verify'],check=True)
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
 failed=[]
@@ -15,7 +16,7 @@ with tempfile.TemporaryDirectory(prefix='parser-',dir=root/'target') as d:
    expected_oracle=b'' if code==0 else (b'curl: (1) Unsupported HTTP version in response\n' if major else b'curl: (1) Unsupported HTTP/1 subversion in response\n')
    expected_howl=(f'curl: (1) Malformed HTTP status code: {status}\n'.encode() if badstatus and not minor and not major else expected_oracle)
    for name,exe,err in [('oracle',oracle,expected_oracle),('howl',binary,expected_howl)]:
-    if name=='oracle' and not oracle.exists():continue
+    if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
     base=pathlib.Path(d)/name;base.mkdir(exist_ok=True);r=f.execute(exe,row,base)
     label=name+'-'+row['name']
     if (r['status'],bytes.fromhex(r['stderr']),r['stdout'])!=(code,err,(b'200' if code==0 else b'000').hex()):failed.append(label);print('FAIL '+label+' '+repr(r),flush=True)

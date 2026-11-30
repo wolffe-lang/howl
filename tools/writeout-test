@@ -10,10 +10,11 @@ entries += [dict(entry=k,format=fmt,implemented=ok) for k,fmt,ok in [('stderr','
 if '--manifest' in __import__('sys').argv:
  print(json.dumps(entries,indent=2));raise SystemExit(0)
 import hashlib,sys
+if sys.platform.startswith('linux'):subprocess.run([str(root/'tools/fetch-oracle'),'--verify'],check=True)
 binary=pathlib.Path(sys.argv[sys.argv.index('--bin')+1] if '--bin' in sys.argv else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl');failed=[]
 identity={'pin':hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest(),'fixture':hashlib.sha256((root/'tests/fixture.py').read_bytes()).hexdigest(),'script':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
 reference=None
-if not oracle.exists():
+if not (sys.platform.startswith('linux') and oracle.exists()):
  if '--reference' not in sys.argv:raise SystemExit('a pinned write-out reference is required without the Linux oracle')
  reference=json.loads(pathlib.Path(sys.argv[sys.argv.index('--reference')+1]).read_text())
  if reference['identity']!=identity:raise SystemExit('write-out reference identity changed')
@@ -21,6 +22,10 @@ captures={}
 (root/'target').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='writeout-',dir=root/'target') as d:
  base=pathlib.Path(d)
+ for flag in ('-v','--progress-bar','--no-progress-meter'):
+  p=subprocess.run([str(binary),'-q',flag,'http://127.0.0.1:18782/not-contacted'],input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'PATH':'/usr/bin:/bin','HOME':str(base),'SHELL':'/bin/sh','LC_ALL':'C'})
+  if p.returncode!=2 or p.stdout or b'not yet implemented:' not in p.stderr:failed.append(flag);print('FAIL presentation-not-yet-'+flag,flush=True)
+  else:print('PASS presentation-not-yet-'+flag,flush=True)
  for n,e in enumerate(entries):
   label=e['entry'].replace('.','-')
   if not e['implemented']:
@@ -36,12 +41,12 @@ with tempfile.TemporaryDirectory(prefix='writeout-',dir=root/'target') as d:
    row=dict(name=f'writeout-{label}-{mode}',mode=wire_mode,body=b'abc',chunk=2,trailers=mode!='chunked-notrailer',status=404 if mode=='fail' else 200,args=[*flags,'-w',e['format']],inputs={'body':b'previous'} if e['entry']=='filename_effective' and mode in ('empty','fail') else {})
    values={}
    for name,exe in [('oracle',oracle),('howl',binary)]:
-    if name=='oracle' and not oracle.exists():continue
+    if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
     folder=base/name;folder.mkdir(exist_ok=True);values[name]=f.execute(exe,row,folder)
-   expected=values.get('oracle') if oracle.exists() else reference['cases'][row['name']]
+   expected=values.get('oracle') if (sys.platform.startswith('linux') and oracle.exists()) else reference['cases'][row['name']]
    captures[row['name']]=expected
    good=expected==values['howl']
    if not good:failed.append(label+'-'+mode);print('FAIL writeout-'+label+'-'+mode+' '+repr(values),flush=True)
    else:print('PASS writeout-'+label+'-'+mode,flush=True)
-if oracle.exists():(root/'target/writeout-reference.json').write_text(json.dumps({'identity':identity,'cases':captures},sort_keys=True)+'\n')
+if (sys.platform.startswith('linux') and oracle.exists()):(root/'target/writeout-reference.json').write_text(json.dumps({'identity':identity,'cases':captures},sort_keys=True)+'\n')
 raise SystemExit(1 if failed else 0)
