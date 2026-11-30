@@ -2,9 +2,10 @@
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
 use options
 use url
+use std.time
 
 /// Named transport/framing failures, without discarding output already written.
-pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int), BadStatus(str), BadMajor, BadMinor}
+pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int), Refused(int), BadStatus(str), BadMajor, BadMinor}
 
 /// Transfer counters and the final status; bodies are never stored here.
 pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int, connects: int, version: str }
@@ -146,7 +147,11 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
 /// Stream one cleartext GET/HEAD to output, with optional raw header duplication.
 /// Write, Short and BadChunk preserve their distinct observed curl exit classes.
 pub fn transfer(o: options.Options, endpoint: url.Endpoint, mut output: Sink, mut dump: Sink, mut stats: Result) -> () ! Errors {
-    let fd = net_connect("{endpoint.host}:{endpoint.port}") else |_| { return io }
+    let began = time.monotonic_ns()
+    let fd = net_connect("{endpoint.host}:{endpoint.port}") else |e| match e {
+        refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
+        _ => { return io },
+    }
     stats.connects = 1
     defer net_close(fd) else |_| {}
     net_write_bytes(fd, request(o, endpoint).bytes())?

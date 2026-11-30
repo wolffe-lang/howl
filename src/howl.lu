@@ -84,6 +84,7 @@ fn run(o: options.Options) -> int {
             var code = 0
             var r = http1.empty()
             http1.transfer(o, endpoint, mut output, mut dump, mut r) else |e| match e {
+                Refused(ms) => { diagnostic(o, 7, "Failed to connect to {endpoint.host}:{endpoint.port} after {ms} ms: Could not connect to server"); code = 7 },
                 Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22 },
                 Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18 },
                 Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23 },

@@ -68,6 +68,16 @@ diagnostic. `tools/parser-test` pins the oracle and howl outputs separately over
 all sixteen combinations of the measured version/status matrix. It also holds
 `%{response_code}` as `000` on these failures. No exit-8 remapping is made.
 
+## Connection-refusal duration
+
+For the fixed loopback refusal row, the diagnostic remains exactly
+`NAME: (7) Failed to connect to 127.0.0.1:18782 after N ms: Could not connect to server`.
+`N` is the actual nonnegative monotonic duration rounded down to milliseconds.
+The named `connect-refusal-duration-ms` comparison checks only that numeric field
+structurally (bounded by the row's deadline); every other byte, stdout `000` and
+exit 7 remains exact. `tools/connect-test` holds both programs' refusal classes.
+No arbitrary stderr, address, status, or body normalization is permitted.
+
 ## User-Agent
 
 The default User-Agent is `howl/0.1.0` instead of `curl/8.23.0`. The request
@@ -85,6 +95,12 @@ These are not divergences, and remain discoverable here:
   the next option milestone; no integrity guarantee is implied.
 - A trailing-slash remote name uses the last directory or `curl_response`;
   percent escapes are not decoded for `-O` filenames.
+- With three initial fields followed by one chunked trailer, `num_headers`
+  reports `1`, the last field block. The manual says “the number of response
+  headers in the most recent request (restarted at each redirect).” The wording
+  does not clearly specify trailers, so the measured value is provisionally
+  matched, not corrected. `size_header` includes that trailer's nonempty line,
+  but not its final empty line. The write-out framing rows preserve both values.
 - The measured four-digit token `2000` is currently accepted as success and
   reported as response code `200`, like the oracle. Its status is under review;
   this entry is not a blanket acceptance rule for malformed status lines.
