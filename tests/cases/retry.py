@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """--retry, --retry-delay, --retry-max-time, --retry-all-errors and
---retry-connrefused. Only the decisive sleeping rows are kept; every other
+--retry-connrefused. Rows with a refused connection are in tools/connect-test,
+where the refusal's duration may differ. Only the decisive sleeping rows are kept; every other
 schedule is a unit test of the scheduling function at a fixed clock. A row's
 `gaps` lists the nominal seconds between its requests, which
 tools/retry-timing checks against a band; the byte comparison ignores it."""
@@ -33,12 +34,10 @@ def cases():
  row('retry-delay-only',['--retry-delay','1'],[bad(503),R()])
  row('retry-maxtime-only',['--retry-max-time','5'],[bad(503),R()])
  row('retry-all-no-retry',['--retry-all-errors'],[bad(503),R()])
- row('retry-connrefused-only',['--retry-connrefused'],[],urls=['{R}/x'])
  row('retry-after-404',['--retry','1'],[bad(404,[(b'Retry-After',b'1')]),R()])
  # Failures that are not transient end at once without --retry-all-errors.
  for n,step in [('empty',EMPTY),('truncated',TRUNC),('badchunk',BADCHUNK)]:
   row('retry-'+n,['--retry','1'],[step,R()])
- row('retry-refused',['--retry','1'],[],urls=['{R}/x'])
  row('retry-404-all',['--retry','1','--retry-all-errors'],[bad(404),R()])
  row('retry-404-f',['--retry','1','-f'],[bad(404),R()])
  # Parsing.
@@ -55,7 +54,6 @@ def cases():
  # Sleeping rows: about thirty seconds per binary.
  row('retry-warn-503',['--retry','2'],[bad(503),bad(503),R()],prefix=NP,gaps=[1,2])
  row('retry-warn-f',['--retry','1','-f'],[bad(503),bad(503)],prefix=NP,gaps=[1])
- row('retry-warn-refused',['--retry','1','--retry-connrefused'],[],prefix=NP,urls=['{R}/x'])
  row('retry-warn-empty-all',['--retry','1','--retry-all-errors'],[EMPTY,R()],prefix=NP,gaps=[1])
  row('retry-warn-truncated-all',['--retry','1','--retry-all-errors'],[TRUNC,R()],prefix=NP,gaps=[1])
  row('retry-warn-404-all-f',['--retry','1','--retry-all-errors','-f'],[bad(404),R()],prefix=NP,gaps=[1])
