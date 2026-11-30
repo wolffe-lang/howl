@@ -7,9 +7,9 @@ spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.p
 args=sys.argv[1:];binary=pathlib.Path(args[0] if args else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
 if (sys.platform.startswith('linux') and oracle.exists()) and hashlib.sha256(oracle.read_bytes()).hexdigest()!=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']['binary_sha256']:raise SystemExit('oracle digest mismatch')
 (root/'target').mkdir(exist_ok=True);failed=[]
-def check(name,program,alias,mode,extra,code,stderr,stdout=b'',terminal=False):
+def check(name,program,alias,mode,extra,code,stderr,stdout=b'',terminal=False,request=None):
  with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
-  work=pathlib.Path(d);exe=work/alias;exe.symlink_to(program);home=work/'home';home.mkdir()
+  work=pathlib.Path(d);exe=work/alias;exe.symlink_to(program);home=work/'home';home.mkdir();(work/'adir').mkdir()
   env={'PATH':'/usr/bin:/bin','HOME':str(home),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}
   row=dict(mode=mode,body=b'a\0b\xffc',args=[]);server=f.Fixture(row)
   argv=[str(exe),'-q','-sS','--http1.1',*extra,f'http://127.0.0.1:{f.PORT}/policy']
@@ -28,15 +28,27 @@ def check(name,program,alias,mode,extra,code,stderr,stdout=b'',terminal=False):
    else:
     p=subprocess.run(argv,env=env,cwd=work,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10);out=p.stdout;err=p.stderr
   finally:server.close()
-  if (p.returncode,out,err)!=(code,stdout,stderr):
-   failed.append(name);print('FAIL '+name+' '+repr((p.returncode,out,err)),flush=True)
+  if (p.returncode,out,err)!=(code,stdout,stderr) or (request is not None and server.request!=request):
+   failed.append(name);print('FAIL '+name+' '+repr((p.returncode,out,err,server.request)),flush=True)
+  else:print('PASS '+name,flush=True)
+def refuse(name,extra,stderr):
+ # A not-yet upload form: exit 2, named, before any connection.
+ with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
+  work=pathlib.Path(d);exe=work/'howl';exe.symlink_to(binary);home=work/'home';home.mkdir();(work/'adir').mkdir()
+  env={'PATH':'/usr/bin:/bin','HOME':str(home),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in f.PROXIES}}
+  p=subprocess.run([str(exe),'-q','-sS','--http1.1',*extra,'http://127.0.0.1:18782/not-contacted'],env=env,cwd=work,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+  if (p.returncode,p.stdout,p.stderr)!=(2,b'',stderr):failed.append(name);print('FAIL '+name+' '+repr((p.returncode,p.stdout,p.stderr)),flush=True)
   else:print('PASS '+name,flush=True)
 if (sys.platform.startswith('linux') and oracle.exists()):
  for alias in ('curl','howl','other-client'):check('oracle-fixed-prefix-'+alias,oracle,alias,'empty',[],52,b'curl: (52) Empty reply from server\n')
  if pathlib.Path('/dev/full').exists():check('oracle-full-disk-double-prefix',oracle,'curl','length',['-o','/dev/full'],23,b'curl: curl: (23) Failed writing body\n')
+ # Pinned only until -T of a directory is decided; howl refuses it as not yet.
+ check('oracle-upload-directory',oracle,'curl','length',['-T','adir'],0,b'',stdout=b'a\0b\xffc',request=b'PUT /policy HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n')
 for alias in ('curl','howl','other-client'):
  check('invocation-prefix-'+alias,binary,alias,'empty',[],52,(alias+': (52) Empty reply from server\n').encode())
  if pathlib.Path('/dev/full').exists():check('single-write-prefix-'+alias,binary,alias,'length',['-o','/dev/full'],23,(alias+': (23) Failed writing body\n').encode())
  check('binary-terminal-'+alias,binary,alias,'length',[],23,(alias+': (23) client returned ERROR on write of 5 bytes\n').encode(),terminal=True)
  check('binary-forced-'+alias,binary,alias,'length',['-o','-'],0,b'',stdout=b'a\0b\xffc',terminal=True)
+for name,extra,what in [('upload-directory-not-yet',['-T','adir'],'-T of a directory'),('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern')]:
+ refuse(name,extra,('howl: not yet implemented: '+what+'\n').encode())
 raise SystemExit(1 if failed else 0)
