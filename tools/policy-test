@@ -49,6 +49,16 @@ for alias in ('curl','howl','other-client'):
  if pathlib.Path('/dev/full').exists():check('single-write-prefix-'+alias,binary,alias,'length',['-o','/dev/full'],23,(alias+': (23) Failed writing body\n').encode())
  check('binary-terminal-'+alias,binary,alias,'length',[],23,(alias+': (23) client returned ERROR on write of 5 bytes\n').encode(),terminal=True)
  check('binary-forced-'+alias,binary,alias,'length',['-o','-'],0,b'',stdout=b'a\0b\xffc',terminal=True)
+def scripted(name,location,code,stderr):
+ # A howl-only redirect row: exit, output and diagnostics exact.
+ with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
+  step=b'HTTP/1.1 302 Moved\r\nLocation: '+location+b'\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+  r=f.execute(binary,dict(name=name,args=['-L'],urls=['{A}/start'],script=[step]),pathlib.Path(d))
+  got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']))
+  if got!=(code,b'',stderr):failed.append(name);print('FAIL '+name+' '+repr(got),flush=True)
+  else:print('PASS '+name,flush=True)
+scripted('redirect-https-not-supported',b'https://127.0.0.1:18781/b',1,b'curl: (1) Protocol "https" not supported (in redirect)\n')
+scripted('redirect-credentials-not-yet',b'http://user:secret@127.0.0.1:18780/u',2,b'curl: not yet implemented: credentials in a redirect target\n')
 for name,extra,what in [('upload-directory-not-yet',['-T','adir'],'-T of a directory'),('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern')]:
  refuse(name,extra,('howl: not yet implemented: '+what+'\n').encode())
 raise SystemExit(1 if failed else 0)
