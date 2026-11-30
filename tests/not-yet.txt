@@ -1,5 +1,5 @@
 Not yet implemented; these are not passing or skipped agreement cases.
-TLS and its trust/profile options; HTTP/2; compression; uploads and data forms;
+TLS and its trust/profile options; HTTP/2; compression; uploads (-T);
 redirects and retries; range/resume; authentication, cookies, proxies and IPv6;
 URL glob expansion and full option/config grammar; parallel transfers.
 
