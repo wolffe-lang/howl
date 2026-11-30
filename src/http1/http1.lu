@@ -262,8 +262,8 @@ fn write_body(
 /// The method word: -X verbatim, else HEAD for -I, else GET. Only the word
 /// changes; -X HEAD still reads a body and -X POST -I still does not.
 pub fn verb(o: options.Options) -> str {
-    if o.method != "" { return copy o.method }
     if o.head { return "HEAD" }
+    if o.method != "" { return copy o.method }
     "GET"
 }
 
