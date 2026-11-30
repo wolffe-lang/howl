@@ -48,6 +48,8 @@ pub struct Result {
     redirects: int,
     effective: str,
     redirect: str,
+    /// The Referer the last request sent from -e, empty when none.
+    referer: str,
 }
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
@@ -66,6 +68,7 @@ pub fn empty() -> Result {
         redirects: 0,
         effective: "",
         redirect: "",
+        referer: "",
     }
 }
 
@@ -80,11 +83,19 @@ pub struct Hop {
     /// Whether the URL has the first URL's host and port; only then are custom
     /// Authorization, Cookie and Host fields sent.
     origin: bool,
+    /// The Referer field from -e, empty for none.
+    referer: str,
 }
 
 /// The first request for a URL given the -T name it uploads.
 pub fn first(o: options.Options, upload: str) -> Hop {
-    Hop { word: verb(o, upload), upload: copy upload, body: upload != "" || body(o), origin: true }
+    Hop {
+        word: verb(o, upload),
+        upload: copy upload,
+        body: upload != "" || body(o),
+        origin: true,
+        referer: copy o.referer,
+    }
 }
 
 /// Whether a custom field is sent: it has a colon and a value. An empty one
@@ -92,6 +103,12 @@ pub fn first(o: options.Options, upload: str) -> Hop {
 fn keeps(field: str) -> bool {
     let colon = field.find(":") else field.len
     colon < field.len && field[colon + 1..].trim() != ""
+}
+
+/// Whether a custom field of this name, with a value or empty, replaces the default.
+fn overridden(o: options.Options, name: str) -> bool {
+    for h in o.headers { if h.lower().starts_with(name) { return true } }
+    false
 }
 
 /// Whether a custom field stays with its first host and port.
@@ -354,7 +371,7 @@ pub fn body(o: options.Options) -> bool { o.posting && !o.get }
 pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) -> str {
     let method = hop.word
     var host = true, agent = true, accept = true, length = true, kind = true
-    var coding = true, expect = true
+    var coding = true, expect = true, refer = true
     for h in o.headers {
         if !hop.origin && private(h) { continue }
         let key = h.lower()
@@ -365,6 +382,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
         if key.starts_with("content-type:") { kind = false }
         if key.starts_with("transfer-encoding:") { coding = false }
         if key.starts_with("expect:") { expect = false }
+        if key.starts_with("referer:") { refer = false }
     }
     var out = "{method} {endpoint.target} HTTP/1.1\r\n"
     if host { out = "{out}Host: {endpoint.authority}\r\n" }
@@ -374,6 +392,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
     }
     if agent && o.agent != "" { out = "{out}User-Agent: {o.agent}\r\n" }
     if accept { out = "{out}Accept: */*\r\n" }
+    if refer && hop.referer != "" { out = "{out}Referer: {hop.referer}\r\n" }
     for h in o.headers {
         if !hop.origin && private(h) { continue }
         if h.lower().starts_with("host:") { continue }
@@ -486,6 +505,7 @@ pub fn transfer(
         size = o.data.len
     }
     stats.method = copy hop.word
+    stats.referer = if hop.referer != "" && !overridden(o, "referer:") then copy hop.referer else ""
     let began = time.monotonic_ns()
     let fd = net_connect("{endpoint.host}:{endpoint.port}") else |e| match e {
         refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
