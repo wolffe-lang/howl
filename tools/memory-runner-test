@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""A small post-exec parent prevents Python's RSS floor becoming the child's."""
+import json,pathlib,subprocess
+root=pathlib.Path(__file__).resolve().parent.parent
+out=root/'target/memory';out.mkdir(parents=True,exist_ok=True)
+p=subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror',str(root/'tests/rss-child.c'),'-o',str(out/'rss-child')])
+if p.returncode:print('FAIL memory-launcher');raise SystemExit(1)
+r=json.loads(subprocess.check_output([str(out/'rss-child'),'/usr/bin/true'],text=True))
+if r['status']!=0 or r['peak_rss_bytes']>=4*1024**2:print('FAIL memory-launcher-floor '+repr(r));raise SystemExit(1)
+(out/'floor.json').write_text(json.dumps(r,sort_keys=True)+'\n')
+print('PASS memory-launcher-floor '+json.dumps(r,sort_keys=True))
