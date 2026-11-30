@@ -443,7 +443,6 @@ fn disposition_name(field: List[byte], from: int, n: int) -> str {
         }
         if hit && (at == from || field[at - 1] == 59 as byte || blank(field[at - 1])) {
             pick = at
-            break
         }
         at += 1
     }
