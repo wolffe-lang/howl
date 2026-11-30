@@ -1,9 +1,11 @@
 //! member: false
 
 // Clean room: RFC 3986, RFC 9110/9112, curl's manual and black-box captures.
+use std.time
 use options
 use url
 use http1
+use retry
 
 fn diagnostic(o: options.Options, code: int, text: str) {
     if !o.silent || o.show_error { eprint("{options.program()}: ({code}) {text}") }
@@ -38,6 +40,7 @@ fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "url" { return copy address }
     if key == "url_effective" { return copy r.effective }
     if key == "referer" { return copy r.referer }
+    if key == "num_retries" { return "{r.retries}" }
     if key == "redirect_url" { return copy r.redirect }
     if key == "num_redirects" { return "{r.redirects}" }
     if key == "scheme" || key == "url.scheme" || key == "urle.scheme" { return "http" }
@@ -103,6 +106,28 @@ fn with_query(address: str, data: List[byte]) -> str {
     if base.ends_with("?") { return "{base}{query}" }
     if base.contains("?") { return "{base}&{query}" }
     "{base}?{query}"
+}
+
+/// The retry notice's problem for a failed attempt, "" when it is not
+/// retried: a transient HTTP status (408, 429, 500, 502, 503, 504, 522, 524)
+/// with or without -f, a timeout, a refused connection with
+/// --retry-connrefused, or any failure with --retry-all-errors.
+fn transient(o: options.Options, code: int, r: http1.Result) -> str {
+    if o.retries == 0 { return "" }
+    let s = r.status
+    let http = s == 408 ||
+        s == 429 ||
+        s == 500 ||
+        s == 502 ||
+        s == 503 ||
+        s == 504 ||
+        s == 522 ||
+        s == 524
+    if http && (code == 0 || code == 22) { return " : HTTP error" }
+    if code == 28 || code == 6 { return " : timeout" }
+    if code == 7 && o.retry_connrefused { return " : connection refused" }
+    if code != 0 && o.retry_all { return " (retrying all errors)" }
+    ""
 }
 
 /// One request and its response; a failure's diagnostic is printed here and
@@ -299,7 +324,7 @@ fn run(o: options.Options) -> int {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
         print(
-            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL",
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N",
         )
         print("TLS, HTTP/2 and compression are not yet implemented.")
         return 0
@@ -351,7 +376,40 @@ fn run(o: options.Options) -> int {
             var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
             defer http1.close_sink(mut dump)
             var r = http1.empty()
-            let code = fetch(o, address, upload, mut output, mut dump, mut r)
+            let began = time.monotonic_ns()
+            var code = 0, done = 0
+            loop {
+                code = fetch(o, address, upload, mut output, mut dump, mut r)
+                let problem = transient(o, code, r)
+                if problem == "" { break }
+                let elapsed = (time.monotonic_ns() - began) / 1000000
+                let wait = if r.retry_after == "" {
+                    -1
+                } else {
+                    retry.retry_after(r.retry_after, time.unix_ms() / 1000)
+                }
+                let next = retry.plan(
+                    o.retries,
+                    done,
+                    o.retry_delay_ms,
+                    wait,
+                    elapsed,
+                    o.retry_max_ms,
+                )
+                if next.past_budget && !o.silent {
+                    options.warn(
+                        "The Retry-After: time would make this command line exceed the maximum allowed time for retries.",
+                    )
+                }
+                if !next.again { break }
+                if !o.silent { options.warn(retry.notice(problem, next.wait_ms, o.retries - done)) }
+                time.sleep(time.millis(next.wait_ms))
+                done += 1
+                // Each attempt starts at the first URL, and a file is written afresh.
+                http1.restart_sink(mut output)
+                r = http1.empty()
+            }
+            r.retries = done
             if o.writeout != "" { writeout(o.writeout, r, address, file) }
             result = code
         }
