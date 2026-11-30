@@ -10,6 +10,9 @@
 - `src/url/`: cleartext endpoint parsing, RFC dot-segment removal and measured
   remote filename extraction. Escaped separators remain escaped. IPv6, userinfo,
   glob expansion and complete error grammar remain explicitly unfinished.
+- `src/retry/`: the retry schedule as one pure function (attempt, delay,
+  Retry-After, elapsed time, budget), the Retry-After reader and the notice
+  wording; no clock or sleep, so every measured schedule is a unit test.
 - `src/http1/`: request field ordering, status/header parsing, informational
   responses, content-length/chunked/EOF body framing and typed failures.
   `Result` carries counters, never a body. Each network body read and output
@@ -34,6 +37,8 @@
 - `tools/check-test`: checked, native and interpreter unit execution. A checked
   run is judged by its verdict, since it exits 0 even when the program traps;
   `tests/units/trap_control.lu` traps on purpose and must fail in every tier.
+- `tools/retry-timing`: the gaps between a retry row's requests against a band
+  of [nominal, nominal + 0.1 s]; the bytes of the same rows are `tools/oracle`'s.
 - `tools/mkhowl`, `tools/measure`: deterministic static builds and streaming RSS;
   `tests/rss-child.c` is only a small measurement launcher, not application code.
   The control row records the post-exec fork's floor separately from the
