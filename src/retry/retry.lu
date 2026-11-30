@@ -139,6 +139,6 @@ pub fn notice(problem: str, wait_ms: int, left: int) -> str {
     } else {
         wait = "{whole} seconds"
     }
-    let count = if left == 1 then "1 retry left" else "{left} retries left"
+    let count = if left == 0 then "1 retry left" else "{left} retries left"
     "Problem{problem}. Retrying in {wait}. {count}."
 }
