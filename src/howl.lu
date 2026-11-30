@@ -108,6 +108,14 @@ fn with_query(address: str, data: List[byte]) -> str {
     "{base}?{query}"
 }
 
+/// The file a URL's body is written to, "" for stdout: the remote name with
+/// -O, else the -o file. Every later rule for naming output (pairing with
+/// several URLs, --output-dir, -J, a glob's #N) belongs here.
+fn output_for(o: options.Options, address: str) -> str {
+    if o.remote { return url.remote_name(address) }
+    copy o.output
+}
+
 /// The retry notice's problem for a failed attempt, "" when it is not
 /// retried: a transient HTTP status (408, 429, 500, 502, 503, 504, 522, 524)
 /// with or without -f, a timeout, a refused connection with
@@ -370,7 +378,7 @@ fn run(o: options.Options) -> int {
                 diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
                 return 3
             }
-            let file = if o.remote then url.remote_name(address) else copy o.output
+            let file = output_for(o, address)
             var output = http1.sink(file)
             defer http1.close_sink(mut output)
             var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
