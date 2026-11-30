@@ -133,8 +133,18 @@ fn private(field: str) -> bool {
 
 /// A lazily opened byte sink; an absent response cannot truncate its output.
 /// An appending sink (for -C) adds to the file; on a retry it is cut back to
-/// `keep` bytes, or kept whole when `keep` is -1.
-pub struct Sink { fd: int, path: str, append: bool, keep: int }
+/// `keep` bytes, or kept whole when `keep` is -1. A header-named sink (-J)
+/// starts at the URL's name, `fallback`, until a reply's Content-Disposition
+/// names the file (`named`).
+pub struct Sink {
+    fd: int,
+    path: str,
+    append: bool,
+    keep: int,
+    header_name: bool,
+    named: bool,
+    fallback: str,
+}
 
 /// Select stdout or a named file without opening or truncating that file.
 pub fn sink(path: str) -> Sink {
@@ -143,16 +153,50 @@ pub fn sink(path: str) -> Sink {
         path: copy path,
         append: false,
         keep: -1,
+        header_name: false,
+        named: false,
+        fallback: "",
     }
 }
 
 /// A named file that a resumed transfer appends to.
 pub fn resume_sink(path: str, keep: int) -> Sink {
-    Sink { fd: -1, path: copy path, append: true, keep: keep }
+    Sink {
+        fd: -1,
+        path: copy path,
+        append: true,
+        keep: keep,
+        header_name: false,
+        named: false,
+        fallback: "",
+    }
+}
+
+/// An -O file a reply's Content-Disposition may rename (-J).
+pub fn header_sink(path: str) -> Sink {
+    Sink {
+        fd: -1,
+        path: copy path,
+        append: false,
+        keep: -1,
+        header_name: true,
+        named: false,
+        fallback: copy path,
+    }
 }
 
 /// A disabled header sink, distinct from the empty stdout spelling.
-pub fn no_sink() -> Sink { Sink { fd: -2, path: "", append: false, keep: -1 } }
+pub fn no_sink() -> Sink {
+    Sink {
+        fd: -2,
+        path: "",
+        append: false,
+        keep: -1,
+        header_name: false,
+        named: false,
+        fallback: "",
+    }
+}
 
 /// Open a named sink when response processing first permits output.
 pub fn open_sink(mut out: Sink) -> () ! Errors {
@@ -168,6 +212,18 @@ pub fn open_sink(mut out: Sink) -> () ! Errors {
 /// output next arrives, an appending one first cut back to its `keep`; stdout
 /// keeps what every attempt wrote.
 pub fn restart_sink(mut out: Sink) {
+    // Decided: for -J the retry's reply is the transfer, so a file the failed
+    // attempt wrote is removed and the next reply may name the file again.
+    if out.header_name {
+        if out.fd >= 0 {
+            fs_close(out.fd) else |_| {}
+            fs_remove(out.path) else |_| {}
+        }
+        out.fd = -1
+        out.path = copy out.fallback
+        out.named = false
+        return
+    }
     if out.path != "" && out.path != "-" {
         if out.fd >= 0 {
             if out.append && out.keep >= 0 { fs_truncate(out.fd, out.keep) else |_| {} }
@@ -359,6 +415,57 @@ fn range_start_of(field: List[byte], from: int, n: int) -> int {
         at += 1
     }
     value
+}
+
+/// Write header bytes to the output, or hold them while a -J name may still come.
+fn show(mut out: Sink, mut held: List[byte], bytes: List[byte]) -> () ! Errors {
+    if !out.header_name {
+        emit(mut out, bytes)?
+        return
+    }
+    for b in bytes { (mut held).push(b) }
+}
+
+/// The file a Content-Disposition field names (measured): the first lower-case
+/// `filename=` at the value's start or after ";" or a blank; its value quoted to
+/// the next quote (or the end), else to ";"; then the part after the last "/" or
+/// "\". "" for an empty value, "/" when nothing usable is named.
+fn disposition_name(field: List[byte], from: int, n: int) -> str {
+    let key = "filename=".bytes()
+    var at = from, pick = -1
+    while at + key.len <= n {
+        var hit = true
+        for i in 0..key.len {
+            if field[at + i] != key[i] {
+                hit = false
+                break
+            }
+        }
+        if hit && (at == from || field[at - 1] == 59 as byte || blank(field[at - 1])) {
+            pick = at
+            break
+        }
+        at += 1
+    }
+    if pick < 0 { return "/" }
+    var start = pick + key.len, end = n
+    if start < n && field[start] == 34 as byte {
+        start += 1
+        end = start
+        while end < n && field[end] != 34 as byte { end += 1 }
+    } else {
+        end = start
+        while end < n && field[end] != 59 as byte { end += 1 }
+    }
+    var base = start, cut = false
+    for i in start..end {
+        if field[i] == 47 as byte || field[i] == 92 as byte {
+            base = i + 1
+            cut = true
+        }
+    }
+    if cut && base == end { return "/" }
+    str_from_utf8(field[base..end]) else "/"
 }
 
 fn write_body(
@@ -589,13 +696,15 @@ pub fn transfer(
     }
     var status = 0, length = -1, sized = false, chunks = false, ended = false
     var has_range = false, range_start = -1
+    // With -J the header block is held until the file it goes into is named.
+    var held = List[byte]()
     loop {
         let first = line(fd)?
         status = status_code(first, mut stats)?
         stats.status = status
         // Each line is written as it is accepted: an error leaves earlier lines out.
         stats.header_bytes += first.len
-        if o.include || o.head { emit(mut output, first)? }
+        if o.include || o.head { show(mut output, mut held, first)? }
         if dump.fd != -2 { emit(mut dump, first)? }
         var count = 0, block = first.len
         stats.header_count = 0
@@ -631,6 +740,27 @@ pub fn transfer(
                     stats.locations += 1
                     if stats.locations == 1 { stats.location = url.location_text(field, 9, n) }
                 }
+                // Measured: the first Content-Disposition of a reply below 400 may name
+                // an -O file; an empty name, or one that cannot be created afresh, is 23
+                // with the field's length, before any body.
+                if output.header_name &&
+                    !output.named &&
+                    status >= 200 &&
+                    status < 400 &&
+                    named(field, "content-disposition:") {
+                    let name = disposition_name(field, 20, n)
+                    if name != "/" {
+                        output.named = true
+                        output.path = copy name
+                        if name == "" { return Binary(field.len) }
+                        output.fd = fs_open_mode(name, 4) else |_| {
+                            if !o.silent {
+                                options.warn("Failed to open the file {name}: File exists")
+                            }
+                            return Binary(field.len)
+                        }
+                    }
+                }
                 if named(field, "content-range:") && !has_range {
                     has_range = true
                     range_start = range_start_of(field, 14, n)
@@ -648,9 +778,13 @@ pub fn transfer(
             block += field.len
             if block > 262144 { return invalid }
             stats.header_bytes += field.len
-            if o.include || o.head { emit(mut output, field)? }
+            if o.include || o.head { show(mut output, mut held, field)? }
             if dump.fd != -2 { emit(mut dump, field)? }
             if n == 0 { break }
+        }
+        if held.len > 0 {
+            emit(mut output, held)?
+            held = List[byte]()
         }
         // An interim reply releases a body held back for Expect.
         if pending && status < 200 && !ended {

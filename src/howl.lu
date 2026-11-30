@@ -339,6 +339,8 @@ fn fetch(
             diagnostic(o, 1, "Protocol \"https\" not supported (in redirect)")
             return 1
         }
+        // With -J and no name yet, the URL fetched last names the file.
+        if output.header_name && !output.named { output.path = url.remote_name(next) }
         hop = after(o, hop, r.status)
         // With ;auto, each later request names the URL it came from.
         if o.auto_referer { hop.referer = url.without_fragment(current) }
@@ -418,6 +420,8 @@ fn run(o: options.Options) -> int {
             let keep = if o.resume_auto then -1 else before
             var output = if resuming && named {
                 http1.resume_sink(file, keep)
+            } else if o.remote && o.remote_header {
+                http1.header_sink(file)
             } else {
                 http1.sink(file)
             }
@@ -474,7 +478,7 @@ fn run(o: options.Options) -> int {
                 r = http1.empty()
             }
             r.retries = done
-            if o.writeout != "" { writeout(o.writeout, r, address, file) }
+            if o.writeout != "" { writeout(o.writeout, r, address, output.path) }
             result = code
         }
     }
