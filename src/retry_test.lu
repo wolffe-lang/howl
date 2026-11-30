@@ -1,0 +1,84 @@
+//! member: false
+
+use retry
+
+fn waits(p: retry.Plan, ms: int) -> bool { p.again && p.wait_ms == ms && !p.past_budget }
+
+fn stops(p: retry.Plan, past: bool) -> bool { !p.again && p.past_budget == past }
+
+fn main() {
+    // The doubling backoff, measured 1, 2 and 4 seconds, capped at ten minutes.
+    assert(waits(retry.plan(3, 0, 0, -1, 9, 0), 1000))
+    assert(waits(retry.plan(3, 1, 0, -1, 1011, 0), 2000))
+    assert(waits(retry.plan(3, 2, 0, -1, 3016, 0), 4000))
+    assert(stops(retry.plan(3, 3, 0, -1, 7020, 0), false))
+    assert(retry.backoff(9) == 512000)
+    assert(retry.backoff(10) == 600000)
+    assert(retry.backoff(40) == 600000)
+    // --retry-delay replaces the backoff; 0 keeps it.
+    assert(waits(retry.plan(2, 0, 2000, -1, 8, 0), 2000))
+    assert(waits(retry.plan(2, 1, 2000, -1, 2011, 0), 2000))
+    assert(waits(retry.plan(2, 1, 500, -1, 512, 0), 500))
+    // Retry-After replaces both.
+    assert(waits(retry.plan(1, 0, 1000, 2000, 9, 0), 2000))
+    assert(waits(retry.plan(1, 0, 0, 2000, 9, 0), 2000))
+    // --retry-max-time 2: checked before each retry, an overrunning backoff kept.
+    assert(waits(retry.plan(5, 0, 0, -1, 14, 2000), 1000))
+    assert(waits(retry.plan(5, 1, 0, -1, 1018, 2000), 2000))
+    assert(stops(retry.plan(5, 2, 0, -1, 3022, 2000), false))
+    // --retry-max-time 0 is no limit; 0.5 and 2.5 stop after one and two retries.
+    assert(waits(retry.plan(2, 1, 0, -1, 1009, 0), 2000))
+    assert(waits(retry.plan(3, 0, 0, -1, 10, 500), 1000))
+    assert(stops(retry.plan(3, 1, 0, -1, 1013, 500), false))
+    assert(waits(retry.plan(3, 1, 0, -1, 1013, 2500), 2000))
+    assert(stops(retry.plan(3, 2, 0, -1, 3016, 2500), false))
+    // A delay of 3 with a budget of 2 is still waited out.
+    assert(waits(retry.plan(1, 0, 3000, -1, 12, 2000), 3000))
+    // A Retry-After ending at or past the budget stops at once, with a warning.
+    assert(stops(retry.plan(1, 0, 0, 3000, 10, 2000), true))
+    assert(stops(retry.plan(1, 0, 0, 2000, 12, 2000), true))
+    assert(stops(retry.plan(1, 0, 0, 100000, 9, 2000), true))
+    assert(waits(retry.plan(1, 0, 0, 1000, 7, 2000), 1000))
+    assert(waits(retry.plan(2, 0, 0, 2000, 10, 3000), 2000))
+    assert(stops(retry.plan(2, 1, 0, 2000, 2014, 3000), true))
+    // Retry-After values: whole positive seconds or a future date.
+    let now = 1764500000
+    assert(retry.retry_after("2", now) == 2000)
+    assert(retry.retry_after(" 2 ", now) == 2000)
+    assert(retry.retry_after("0", now) == -1)
+    assert(retry.retry_after("-1", now) == -1)
+    assert(retry.retry_after("1.5", now) == -1)
+    assert(retry.retry_after("soon", now) == -1)
+    assert(retry.retry_after("", now) == -1)
+    assert(retry.retry_after("Thu, 01 Jan 2015 00:00:00 GMT", now) == -1)
+    assert(retry.fixdate("Thu, 01 Jan 2015 00:00:00 GMT") == 1420070400)
+    assert(retry.fixdate("Sun, 06 Nov 1994 08:49:37 GMT") == 784111777)
+    assert(retry.fixdate("Sun, 06 Nov 1994 08:49:37 UTC") == -1)
+    assert(retry.retry_after("Sun, 30 Nov 2025 10:53:23 GMT", now) == 3000)
+    // The notices, word for word.
+    assert(
+        retry.notice(" : HTTP error", 1000, 2) ==
+            "Problem : HTTP error. Retrying in 1 second. 2 retries left.",
+    )
+    assert(
+        retry.notice(" : HTTP error", 2000, 1) ==
+            "Problem : HTTP error. Retrying in 2 seconds. 1 retry left.",
+    )
+    assert(
+        retry.notice(" : HTTP error", 500, 1) ==
+            "Problem : HTTP error. Retrying in 0.500 seconds. 1 retry left.",
+    )
+    assert(
+        retry.notice(" : timeout", 4000, 3) ==
+            "Problem : timeout. Retrying in 4 seconds. 3 retries left.",
+    )
+    assert(
+        retry.notice(" (retrying all errors)", 1000, 1) ==
+            "Problem (retrying all errors). Retrying in 1 second. 1 retry left.",
+    )
+    assert(
+        retry.notice(" : connection refused", 1050, 1) ==
+            "Problem : connection refused. Retrying in 1.050 seconds. 1 retry left.",
+    )
+    print("PASS retry-schedule")
+}
