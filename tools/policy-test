@@ -39,13 +39,31 @@ def refuse(name,extra,stderr):
   p=subprocess.run([str(exe),'-q','-sS','--http1.1',*extra,'http://127.0.0.1:18782/not-contacted'],env=env,cwd=work,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
   if (p.returncode,p.stdout,p.stderr)!=(2,b'',stderr):failed.append(name);print('FAIL '+name+' '+repr((p.returncode,p.stdout,p.stderr)),flush=True)
   else:print('PASS '+name,flush=True)
-def oracle_scripted(name,row,want):
- # Pinned oracle bytes for a scripted row howl refuses: exit, output and each request's first line and body.
+def leaves(r,names):
+ # The bytes of these files after a row, None for one that is absent.
+ return {k:bytes.fromhex(r['files'][k]['bytes']) if k in r['files'] else None for k in names}
+def oracle_scripted(name,row,want,heads=False,files=None):
+ # Pinned oracle bytes for a scripted row howl refuses: exit, output and each request's
+ # first line (its whole head with `heads`) and body, then the named files' bytes.
  with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
   r=f.execute(oracle,row,pathlib.Path(d))
-  got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']),[(bytes.fromhex(q['head']).split(b'\r\n')[0],bytes.fromhex(q['body'])) for q in r['requests']])
+  got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']),[(bytes.fromhex(q['head']) if heads else bytes.fromhex(q['head']).split(b'\r\n')[0],bytes.fromhex(q['body'])) for q in r['requests']])
+  if files is not None:got+=(leaves(r,files),)
   if got!=want:failed.append(name);print('FAIL '+name+' '+repr(got),flush=True)
   else:print('PASS '+name,flush=True)
+def refused_reply(name,row,what,files):
+ # A howl-only row whose reply is not decided yet: exit 2, named, and the files untouched.
+ with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
+  r=f.execute(binary,row,pathlib.Path(d))
+  got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']),leaves(r,files))
+  if got!=(2,b'',b'curl: not yet implemented: '+what+b'\n',files):failed.append(name);print('FAIL '+name+' '+repr(got),flush=True)
+  else:print('PASS '+name,flush=True)
+# A 206 that names no range while resuming, and a range on an upload: not decided yet.
+NOCR=lambda body:b'HTTP/1.1 206 Test\r\nContent-Length: %d\r\nConnection: close\r\n\r\n'%len(body)+body
+RESUME_FILE=dict(name='resume-206-no-range',args=['-C','-','-o','f'],urls=['{A}/x'],inputs={'f':b'abc'},script=[NOCR(b'def')])
+RESUME_STDOUT=dict(name='resume-206-no-range-stdout',args=['-C','2'],urls=['{A}/x'],script=[NOCR(b'cdef')])
+RESUME_NEW=dict(name='resume-206-no-range-new-file',args=['-C','-','-o','f'],urls=['{A}/x'],script=[NOCR(b'def')])
+RANGE_UPLOAD=dict(name='range-upload',args=['-r','0-1','-T','up'],urls=['{A}/x'],inputs={'up':b'abcdefghij'},script=[b'HTTP/1.1 200 Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'])
 if (sys.platform.startswith('linux') and oracle.exists()):
  for alias in ('curl','howl','other-client'):check('oracle-fixed-prefix-'+alias,oracle,alias,'empty',[],52,b'curl: (52) Empty reply from server\n')
  if pathlib.Path('/dev/full').exists():check('oracle-full-disk-double-prefix',oracle,'curl','length',['-o','/dev/full'],23,b'curl: curl: (23) Failed writing body\n')
@@ -54,6 +72,17 @@ if (sys.platform.startswith('linux') and oracle.exists()):
  oracle_scripted('oracle-retry-stdin-upload',dict(name='retry-stdin',args=['--retry','1','-T','-'],urls=['{A}/x'],stdin=b'xyz',script=[bad,good]),(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'3\r\nxyz\r\n0\r\n\r\n'),(b'PUT /x HTTP/1.1',b'0\r\n\r\n')]))
  # Pinned only until -T of a directory is decided; howl refuses it as not yet.
  check('oracle-upload-directory',oracle,'curl','length',['-T','adir'],0,b'',stdout=b'a\0b\xffc',request=b'PUT /policy HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n')
+if (sys.platform.startswith('linux') and oracle.exists()):
+ # Pinned until a 206 without Content-Range while resuming is decided: the oracle drops
+ # the body and exits 0 into an existing file, and exits 33 to stdout; with no file no
+ # Range is sent, so the reply is written as any 206.
+ cannot=b'curl: (33) HTTP server does not seem to support byte ranges. Cannot resume.\n';get=[(b'GET /x HTTP/1.1',b'')]
+ oracle_scripted('oracle-resume-206-no-range',RESUME_FILE,(0,b'',b'',get,{'f':b'abc'}),files=['f'])
+ oracle_scripted('oracle-resume-206-no-range-stdout',RESUME_STDOUT,(33,b'',cannot,get))
+ oracle_scripted('oracle-resume-206-no-range-new-file',RESUME_NEW,(0,b'',b'',get,{'f':b'def'}),files=['f'])
+ # Pinned until a range on an upload is decided: it names two bytes and sends all ten.
+ head=b'PUT /x HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nContent-Range: bytes 0-1/10\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nContent-Length: 10\r\n\r\n'
+ oracle_scripted('oracle-range-upload',RANGE_UPLOAD,(0,b'OK',b'',[(head,b'abcdefghij')]),heads=True)
 for alias in ('curl','howl','other-client'):
  check('invocation-prefix-'+alias,binary,alias,'empty',[],52,(alias+': (52) Empty reply from server\n').encode())
  if pathlib.Path('/dev/full').exists():check('single-write-prefix-'+alias,binary,alias,'length',['-o','/dev/full'],23,(alias+': (23) Failed writing body\n').encode())
@@ -69,6 +98,8 @@ def scripted(name,location,code,stderr):
   else:print('PASS '+name,flush=True)
 scripted('redirect-https-not-supported',b'https://127.0.0.1:18781/b',1,b'curl: (1) Protocol "https" not supported (in redirect)\n')
 scripted('redirect-credentials-not-yet',b'http://user:secret@127.0.0.1:18780/u',2,b'curl: not yet implemented: credentials in a redirect target\n')
-for name,extra,what in [('upload-directory-not-yet',['-T','adir'],'-T of a directory'),('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern'),('retry-stdin-upload-not-yet',['--retry','1','-T','-'],'-T - with --retry')]:
+for name,extra,what in [('upload-directory-not-yet',['-T','adir'],'-T of a directory'),('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern'),('retry-stdin-upload-not-yet',['--retry','1','-T','-'],'-T - with --retry'),('range-upload-not-yet',['-r','0-1','-T','up'],'-r with -T')]:
  refuse(name,extra,('howl: not yet implemented: '+what+'\n').encode())
+refused_reply('resume-206-no-range-not-yet',RESUME_FILE,b'a 206 reply without Content-Range when resuming',{'f':b'abc'})
+refused_reply('resume-206-no-range-stdout-not-yet',RESUME_STDOUT,b'a 206 reply without Content-Range when resuming',{})
 raise SystemExit(1 if failed else 0)
