@@ -30,8 +30,8 @@ pub fn backoff(done: int) -> int {
 /// is --retry-delay (0 is the backoff), `max_ms` is --retry-max-time (0 is no
 /// limit) and `after_ms` the response's Retry-After (-1 when it has none).
 /// Measured: the budget is checked before each retry, and a backoff or delay
-/// that overruns it is still waited out; a Retry-After that would end at or
-/// past it stops at once, with a warning.
+/// that overruns it is still waited out; a Retry-After that would end past it
+/// stops at once, with a warning. Ending exactly at the budget still waits.
 pub fn plan(
     retries: int,
     done: int,
@@ -43,7 +43,7 @@ pub fn plan(
     if done >= retries { return stop(false) }
     if max_ms > 0 && elapsed_ms >= max_ms { return stop(false) }
     if after_ms > 0 {
-        if max_ms > 0 && elapsed_ms + after_ms >= max_ms { return stop(true) }
+        if max_ms > 0 && elapsed_ms + after_ms > max_ms { return stop(true) }
         return Plan { again: true, wait_ms: after_ms, past_budget: false }
     }
     let wait = if delay_ms > 0 then delay_ms else backoff(done)
