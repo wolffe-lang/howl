@@ -24,7 +24,8 @@
   record every request's head and body with its listener and connection, so
   redirects, retries, uploads and connection reuse are compared byte for byte.
   Body fixtures are small; the independent memory generator never stores 4 GiB.
-  Each row runs under umask 022, since its captured files carry their modes.
+  Each row runs under umask 022, or the row's own `umask`, since its captured
+  files carry their modes.
 - `tests/cases/`: one file per case family, each with its `cases()`. Row names
   stay distinct under case folding, and a row's scratch directory and diff file
   carry a digest of its exact name, so macOS's case-blind file system keeps them apart.
