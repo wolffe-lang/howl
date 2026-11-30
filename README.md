@@ -81,11 +81,18 @@ program's peak; a control process's floor is recorded beside every take.
 Unit programs run through wolf's test runner, an explicit checked run, a
 compiled native binary and lupin.
 
-Linux runs the actual pinned oracle, and `tools/capture-check` requires its
-fresh captures to equal the committed `tests/captures/` files byte for byte
-(`tools/capture-check --write` regenerates them after a fixture change). macOS
-builds howl and replays those committed captures against the same fixture,
-refusing any capture whose fixture, script or oracle-pin digest differs.
+Rows live in case families, one file each under `tests/cases/`. A row either
+gets one literal reply on one connection, or follows a script: listeners on
+127.0.0.1:18780 and :18781 answer each request with the script's next step and
+record every request's bytes, listener and connection. Linux runs the actual
+pinned oracle, and `tools/capture-check` requires its fresh captures, one per
+family, to equal the committed `tests/captures/<family>.json` files byte for
+byte (`tools/capture-check --write` regenerates them after a fixture change). A
+family's capture names the fixture server's digest, its own case file's digest
+and the oracle pin, so a change to one family leaves the others' captures
+alone. macOS builds howl and replays those committed captures against the same
+fixture, refusing any capture whose server, case file, script or oracle-pin
+digest differs.
 macOS's own curl is never an oracle. Linux-only full-device reference rows are
 not described as native macOS measurements. CI has a Linux PR tier and a full
 Linux/macOS tier for the `full-matrix` or `release-matrix` labels, scheduled runs,
