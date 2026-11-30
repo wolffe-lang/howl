@@ -4,7 +4,7 @@
 Every check is named and runs without curl or howl: a raw-socket client drives
 the scripted server directly, so the rows hold on macOS and Linux alike.
 """
-import hashlib,importlib.util,json,pathlib,socket,tempfile
+import hashlib,importlib.util,json,os,pathlib,socket,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 (root/'target').mkdir(exist_ok=True);failed=[]
@@ -59,6 +59,18 @@ def folder_casefold():
   for name in ('folder-I','folder-i'):f.execute('/usr/bin/true',dict(name=name,script=[]),base)
   made=sorted(p.name.casefold() for p in base.iterdir())
   assert len(made)==2 and made[0]!=made[1],made
+
+def umask_pinned():
+ """Captures record modes, so a row's files must not depend on the runner's
+ umask: under umask 077 a stand-in client still makes a 0o644 file and 0o755
+ directories, and the scratch HOME is 0o755."""
+ with tempfile.TemporaryDirectory(dir=root/'target') as d:
+  client=pathlib.Path(d)/'client';client.write_text('#!/bin/sh\n: > made\nmkdir madedir\n');client.chmod(0o755)
+  before=os.umask(0o077)
+  try:r=f.execute(str(client),dict(name='umask',script=[]),pathlib.Path(d)/'rows')
+  finally:os.umask(before)
+  got={k:r['files'][k] for k in ('made','madedir','home')}
+  assert got=={'made':{'mode':'0o644','bytes':f.body_record(b'')},'madedir':{'dir':'0o755'},'home':{'dir':'0o755'}},got
 
 def chunked_response():
  raw=f.response(dict(mode='chunked',body=b'abc',chunk=2,trailers=True))
@@ -140,7 +152,7 @@ def family_identity():
  finally:f.execute=original
 
 for name,fn in [('fixture-rows-unique',rows_unique),('fixture-rows-casefold',rows_casefold),('fixture-casefold-control',casefold_control),
-                ('fixture-folder-casefold',folder_casefold),('fixture-chunked-response',chunked_response),('fixture-script-order',script_order),
+                ('fixture-folder-casefold',folder_casefold),('fixture-umask',umask_pinned),('fixture-chunked-response',chunked_response),('fixture-script-order',script_order),
                 ('fixture-request-body-length',body_length),('fixture-request-body-chunked',body_chunked),('fixture-expect-continue',expect_continue),
                 ('fixture-expect-final',expect_final),('fixture-unscripted-request',unscripted),('fixture-unused-steps',unused),
                 ('fixture-row-plan',row_plan),('fixture-family-identity',family_identity)]:check(name,fn)
