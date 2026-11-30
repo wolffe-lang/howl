@@ -68,6 +68,10 @@ pub struct Options {
     range: str,
     /// -J: a reply's Content-Disposition may name the -O file.
     remote_header: bool,
+    /// --output-dir: joined with "/" to the -o, -O or -J name; empty for none.
+    output_dir: str,
+    /// --create-dirs: make the missing directories of the output and -D paths.
+    create_dirs: bool,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -161,6 +165,8 @@ pub fn parse(args: List[str]) -> Options {
         resume_given: false,
         range: "",
         remote_header: false,
+        output_dir: "",
+        create_dirs: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -182,12 +188,14 @@ pub fn parse(args: List[str]) -> Options {
         if arg == "--post303" { o.post303 = true; continue }
         if arg == "--retry-all-errors" { o.retry_all = true; continue }
         if arg == "--retry-connrefused" { o.retry_connrefused = true; continue }
+        if arg == "--create-dirs" { o.create_dirs = true; continue }
         if arg == "--data-ascii" ||
             arg == "--data-binary" ||
             arg == "--data-raw" ||
             arg == "--data-urlencode" ||
             arg == "--expect100-timeout" ||
             arg == "--max-redirs" ||
+            arg == "--output-dir" ||
             arg == "--retry" ||
             arg == "--retry-delay" ||
             arg == "--retry-max-time" {
@@ -222,6 +230,13 @@ pub fn parse(args: List[str]) -> Options {
                     o.hint = true
                     return o
                 }
+            } else if arg == "--output-dir" {
+                if value == "" {
+                    o.problem = "option {arg}: blank argument where content is expected"
+                    o.hint = true
+                    return o
+                }
+                o.output_dir = copy value
             } else if arg == "--expect100-timeout" {
                 o.expect_ms = milliseconds(value)
                 if o.expect_ms < 0 {
