@@ -1,21 +1,35 @@
 #!/usr/bin/env python3
-"""Compare bytes against a digest-pinned capture; never use a system curl."""
-import argparse,hashlib,importlib.util,json,pathlib,sys,tempfile,tomllib
+"""Compare bytes against a digest-pinned capture; never use a system curl.
+
+Each case family is captured to its own file, `<family>.json`: the pinned
+oracle writes them into `--capture` (default target/captures) on Linux; any
+host replays them from `--reference` (the committed tests/captures)."""
+import argparse,hashlib,importlib.util,pathlib,sys,tomllib
 root=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 p=argparse.ArgumentParser();p.add_argument('--bin',default=str(root/'target/native/howl'));p.add_argument('--oracle',default='/opt/howl-oracle/bin/curl');p.add_argument('--only');p.add_argument('--reference');p.add_argument('--capture');a=p.parse_args()
 if not sys.platform.startswith('linux') and not a.reference:raise SystemExit('native oracle execution is Linux-container-only; supply an immutable reference')
+rows=fixture.cases()
+if a.only is not None and a.only not in {r['name'] for r in rows}:raise SystemExit('no such case')
+selected=sorted({r['family'] for r in rows if a.only is None or r['name']==a.only})
 if not pathlib.Path(a.bin).is_file():
- for row in fixture.cases():
+ for row in rows:
   if a.only is None or a.only==row['name']:print('FAIL '+row['name'])
  raise SystemExit(1)
-if a.reference:fixture.run(a.bin,reference=a.reference,only=a.only)
-else:
+if not a.reference:
  pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
  if hashlib.sha256(pathlib.Path(a.oracle).read_bytes()).hexdigest()!=pin['binary_sha256']:raise SystemExit('oracle executable digest mismatch')
  for library,filename in [('libssl','libssl.so.3'),('libcrypto','libcrypto.so.3'),('libnghttp2','libnghttp2.so.14'),('libz','libz.so.1')]:
   if hashlib.sha256((pathlib.Path('/usr/lib/x86_64-linux-gnu')/filename).read_bytes()).hexdigest()!=pin[library+'_sha256']:raise SystemExit('oracle runtime library differs: '+library)
- (root/'target').mkdir(exist_ok=True)
- reference=pathlib.Path(a.capture or root/'target/reference.json')
- fixture.run(a.oracle,capture=reference,only=a.only)
- fixture.run(a.bin,reference=reference,only=a.only)
+failed=[]
+for family in selected:
+ try:
+  if a.reference:fixture.run(a.bin,reference=pathlib.Path(a.reference)/(family+'.json'),only=a.only,family=family)
+  else:
+   capture=pathlib.Path(a.capture or root/'target/captures')/(family+'.json')
+   fixture.run(a.oracle,capture=capture,only=a.only,family=family)
+   fixture.run(a.bin,reference=capture,only=a.only,family=family)
+ except SystemExit as e:
+  failed.append(family)
+  if e.code not in (None,0,1):print('FAIL family-'+family+' '+str(e.code),flush=True)
+raise SystemExit(1 if failed else 0)
