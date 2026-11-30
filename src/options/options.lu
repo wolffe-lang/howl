@@ -384,9 +384,10 @@ pub fn parse(args: List[str]) -> Options {
             if name == "-" { o.problem = "not yet implemented: -T - with --retry" }
         }
     }
-    // Whether a range on an upload is sent the way curl sends it is not decided yet.
+    // Decided: a range on an upload is refused before anything is sent (the oracle
+    // sends the whole file under a Content-Range naming part of it).
     if o.problem == "" && o.range != "" && o.uploads.len > 0 {
-        o.problem = "not yet implemented: -r with -T"
+        o.problem = "ranged uploads are not supported (-r with -T)"
     }
     if o.problem == "" && o.uploads.len > 0 && o.posting && !o.get {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and POST (-d, --data)."
