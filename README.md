@@ -14,7 +14,8 @@ early EOF) fail with the reference's exit status and message. It supports `-o`,
 `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, `-X` (the method word, sent
 verbatim), `-L` with `--max-redirs` and `--post301`/`--post302`/`--post303`, `-e` (with
 `;auto`), `--retry` with `--retry-delay`, `--retry-max-time`, `--retry-all-errors`
-and `--retry-connrefused`, form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
+and `--retry-connrefused`, resumed downloads with `-C` (an offset, or `-` for the
+output file's size) and ranges with `-r`, form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
 `--data-urlencode`, `-G` (the data as the query of a GET), uploads with `-T` (a
 file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
@@ -43,7 +44,7 @@ before a connection; no empty or invented placeholder value is emitted.
 follow-up. Progress/verbose presentation is also explicitly not-yet; ordinary
 reference comparisons use `-sS`, not an assertion about a default progress meter.
 
-TLS, HTTP/2, compression, resume, authentication,
+TLS, HTTP/2, compression, authentication,
 cookies, proxies, URL globbing and config files are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
 a later breadth milestone. Resume, when available, is by offset and is not an
