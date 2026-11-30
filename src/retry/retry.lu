@@ -1,0 +1,144 @@
+// curl's manual for --retry and its family, RFC 9110 sections 5.6.7 and
+// 10.2.3, and black-box schedules. Pure: no clock, no sleeping, no I/O, so
+// every measured schedule is a unit test at a fixed clock.
+
+/// What to do after a failed attempt.
+pub struct Plan {
+    /// Whether to try again.
+    again: bool,
+    /// How long to wait first, in milliseconds.
+    wait_ms: int,
+    /// Stopped because a Retry-After would pass --retry-max-time.
+    past_budget: bool,
+}
+
+fn stop(past: bool) -> Plan { Plan { again: false, wait_ms: 0, past_budget: past } }
+
+/// The doubling backoff before retry number `done` + 1: one second, then
+/// two, four and so on, never more than ten minutes.
+pub fn backoff(done: int) -> int {
+    var ms = 1000
+    for _ in 0..done {
+        ms = ms * 2
+        if ms >= 600000 { return 600000 }
+    }
+    ms
+}
+
+/// The schedule after a failed attempt, with `done` retries already made of
+/// `retries` allowed, `elapsed_ms` after the first attempt began. `delay_ms`
+/// is --retry-delay (0 is the backoff), `max_ms` is --retry-max-time (0 is no
+/// limit) and `after_ms` the response's Retry-After (-1 when it has none).
+/// Measured: the budget is checked before each retry, and a backoff or delay
+/// that overruns it is still waited out; a Retry-After that would end at or
+/// past it stops at once, with a warning.
+pub fn plan(
+    retries: int,
+    done: int,
+    delay_ms: int,
+    after_ms: int,
+    elapsed_ms: int,
+    max_ms: int,
+) -> Plan {
+    if done >= retries { return stop(false) }
+    if max_ms > 0 && elapsed_ms >= max_ms { return stop(false) }
+    if after_ms > 0 {
+        if max_ms > 0 && elapsed_ms + after_ms >= max_ms { return stop(true) }
+        return Plan { again: true, wait_ms: after_ms, past_budget: false }
+    }
+    let wait = if delay_ms > 0 then delay_ms else backoff(done)
+    Plan { again: true, wait_ms: wait, past_budget: false }
+}
+
+/// Days from 1970-01-01 to a civil date in the proleptic Gregorian calendar.
+fn days(year: int, month: int, day: int) -> int {
+    let y = if month <= 2 then year - 1 else year
+    let era = if y >= 0 then y / 400 else (y - 399) / 400
+    let yoe = y - era * 400
+    let m = if month > 2 then month - 3 else month + 9
+    let doy = (153 * m + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+/// The digits of text[from..to] as a number, or -1 when any is not a digit.
+fn number(text: str, from: int, to: int) -> int {
+    if from >= to || to > text.len { return -1 }
+    var n = 0
+    for b in text.bytes()[from..to] {
+        let d = b as int - 48
+        if d < 0 || d > 9 { return -1 }
+        n = n * 10 + d
+    }
+    n
+}
+
+/// An IMF-fixdate, "Sun, 06 Nov 1994 08:49:37 GMT", in seconds since the
+/// epoch; -1 when the text is not one.
+pub fn fixdate(text: str) -> int {
+    if text.len != 29 || !text.ends_with(" GMT") { return -1 }
+    // Slicing below needs whole characters, so only ASCII text is a date.
+    for b in text.bytes() { if b as int > 126 { return -1 } }
+    if text[3..5] != ", " { return -1 }
+    let months = [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec",
+    ]
+    var month = 0
+    for i in 0..12 { if text[8..11] == months[i] { month = i + 1 } }
+    let day = number(text, 5, 7)
+    let year = number(text, 12, 16)
+    let hour = number(text, 17, 19)
+    let minute = number(text, 20, 22)
+    let second = number(text, 23, 25)
+    if month == 0 || day < 1 || day > 31 || year < 0 || hour < 0 || hour > 23 { return -1 }
+    if minute < 0 || minute > 59 || second < 0 || second > 60 { return -1 }
+    if text[7..8] != " " || text[11..12] != " " || text[16..17] != " " { return -1 }
+    if text[19..20] != ":" || text[22..23] != ":" { return -1 }
+    days(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
+}
+
+/// A Retry-After value as a wait in milliseconds, -1 when unusable: a
+/// positive number of whole seconds, or a date after `now_s` (seconds since
+/// the epoch). Zero, negative, fractional and past values are unusable.
+pub fn retry_after(value: str, now_s: int) -> int {
+    let text = value.trim()
+    var digits = text.len > 0, n = 0
+    for b in text.bytes() {
+        let d = b as int - 48
+        if d < 0 || d > 9 { digits = false; break }
+        if n < 100000000000 { n = n * 10 + d }
+    }
+    if digits { return if n > 0 then n * 1000 else -1 }
+    let at = fixdate(text)
+    if at > now_s then (at - now_s) * 1000 else -1
+}
+
+/// The notice before a retry, as the oracle words it: "Problem : HTTP
+/// error. Retrying in 1 second. 2 retries left." `problem` is the part after
+/// "Problem"; a wait that is not whole seconds shows three decimals.
+pub fn notice(problem: str, wait_ms: int, left: int) -> str {
+    let whole = wait_ms / 1000
+    let part = wait_ms % 1000
+    var wait = ""
+    if part != 0 {
+        let pad = if part < 10 then "00" else if part < 100 then "0" else ""
+        wait = "{whole}.{pad}{part} seconds"
+    } else if whole == 1 {
+        wait = "1 second"
+    } else {
+        wait = "{whole} seconds"
+    }
+    let count = if left == 1 then "1 retry left" else "{left} retries left"
+    "Problem{problem}. Retrying in {wait}. {count}."
+}
