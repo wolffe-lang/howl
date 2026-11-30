@@ -1,0 +1,12 @@
+# Changelog
+
+## Unreleased — 2026-11-30
+
+- Add cleartext HTTP/1.1 GET/HEAD with bounded streaming, ordered request
+  fields, raw header output and measured remote filenames.
+- Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
+  byte captures, with native macOS replay rather than a system oracle.
+- Add the explicit write-out surface/refusal table and published diagnostic
+  differences, without claiming the remaining M1 features.
+- Gate checked/native/interpreter units, native/release/static comparisons,
+  deterministic static builds and four-GiB peak-memory rows.

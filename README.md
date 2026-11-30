@@ -26,11 +26,14 @@ in [DIVERGENCES](docs/DIVERGENCES.md).
 
 The initial write-out scalars include `http_code`/`response_code`, `http_version`,
 `method`, `size_download`, `size_upload`, `size_header`, `num_headers`,
-`num_connects`, `filename_effective`, `url`/`url_effective`, and `scheme`.
-Literals, `%%`, newline/carriage-return/tab escapes, `%{stderr}` and `%{stdout}`
-are handled. Remaining deterministic variables, complete error-path accounting,
-header/JSON/output directives and the progress/verbose presentation are still
-being completed; they are not advertised as reference-compatible here.
+`num_connects`, `filename_effective`, `url`, `scheme`, `url.scheme` and
+`urle.scheme` (fourteen scalars in total). Literals, `%%`,
+newline/carriage-return/tab escapes, `%{stderr}` and `%{stdout}` are handled.
+Every other contracted variable or directive is refused by name with exit 2
+before a connection; no empty or invented placeholder value is emitted.
+[WRITEOUT](docs/WRITEOUT.md) assigns the exact remaining entries to the options
+follow-up. Progress/verbose presentation is also explicitly not-yet; ordinary
+reference comparisons use `-sS`, not an assertion about a default progress meter.
 
 TLS, HTTP/2, compression, uploads, redirects, retries, resume, authentication,
 cookies, proxies, URL globbing and config files are not implemented yet.
@@ -66,7 +69,10 @@ and 6 GiB per execution container.
 `tools/mkhowl` builds the static x86-64 executable twice at the same paths,
 compares digests, and rejects a dynamic ELF interpreter. `tools/measure`
 streams a generated 4 GiB body to `/dev/null` and to a file, requiring peak RSS
-below 32 MiB and checking the completed file. Unit programs run through wolf's
+below 32 MiB and checking the completed file. A small post-exec C test launcher
+forks the measured program so Python's inherited RSS is not mistaken for the
+program's peak; a control process's floor is recorded beside every take.
+Unit programs run through wolf's
 test runner, an explicit checked run, a compiled native binary and lupin.
 
 Linux runs the actual pinned oracle. macOS builds howl and runs the same fixture

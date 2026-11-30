@@ -2,6 +2,13 @@ Not yet implemented; these are not passing or skipped agreement cases.
 TLS and its trust/profile options; HTTP/2; compression; uploads and data forms;
 redirects and retries; range/resume; authentication, cookies, proxies and IPv6;
 URL glob expansion and full option/config grammar; parallel transfers.
-The first-light deterministic write-out implementation currently covers only the
-scalar variables named in the README. Remaining deterministic variables and
-header/output directives require their own rows before they are advertised.
+
+The write-out surface is enumerated by tools/writeout-test --manifest and in
+ docs/WRITEOUT.md. Deferred variables/directives are assigned to the options
+follow-up and refuse with a named "not yet implemented: --write-out ..."
+diagnostic, exit 2, and no connection, rather than outputting a placeholder.
+
+Progress meter and verbose tracing are assigned to the options follow-up.
+-v, --progress-bar and --no-progress-meter are explicitly refused as not-yet.
+The default progress display is absent and is not claimed as curl-compatible;
+ordinary agreement rows request -sS. No fake timing/rate fields are emitted.

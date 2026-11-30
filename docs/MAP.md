@@ -23,7 +23,10 @@
   for published differences; they do not weaken ordinary byte comparisons.
 - `tools/fixture-test`: script construction and stale-capture rejection.
 - `tools/check-test`: checked, native and interpreter unit execution.
-- `tools/mkhowl`, `tools/measure`: deterministic static builds and streaming RSS.
+- `tools/mkhowl`, `tools/measure`: deterministic static builds and streaming RSS;
+  `tests/rss-child.c` is only a small measurement launcher, not application code.
+  The control row records the post-exec fork's floor separately from the
+  launcher's inherited high-water mark.
 - `tools/gate`: named leaves with every exit visible; failed dependencies remain
   red, not successful skips. `ci/Containerfile` supplies oracle build tools;
   `.github/workflows/ci.yml` selects the Linux PR or full Linux/macOS tier.
