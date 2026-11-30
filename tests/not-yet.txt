@@ -18,6 +18,7 @@ follow-up and refuse with a named "not yet implemented: --write-out ..."
 diagnostic, exit 2, and no connection, rather than outputting a placeholder.
 
 Progress meter and verbose tracing are assigned to the options follow-up.
--v, --progress-bar and --no-progress-meter are explicitly refused as not-yet.
+-v and --progress-bar are explicitly refused as not-yet. --no-progress-meter is
+accepted and changes nothing, since howl draws no meter.
 The default progress display is absent and is not claimed as curl-compatible;
 ordinary agreement rows request -sS. No fake timing/rate fields are emitted.
