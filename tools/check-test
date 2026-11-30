@@ -2,12 +2,16 @@
 """Run each unit as a real pinned native binary, checked and on lupin; preserve
 a named red. A control unit that always traps must be judged failed in every
 tier, so a tier that cannot fail is itself a red row."""
-import os,pathlib,subprocess,sys,tempfile
+import json,os,pathlib,subprocess,sys,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
 subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
 (root/'target/tests').mkdir(parents=True,exist_ok=True)
 env=dict(os.environ,WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
 wolf=str(root/'.wolf-bin/wolf');lupin=str(root/'.wolf-bin/lupin')
+def verdict(output):
+ """The verdict in the last line of a checked run's JSON report, or "" without one."""
+ try:return json.loads(output.strip().splitlines()[-1]).get('verdict','')
+ except (ValueError,IndexError,AttributeError):return ''
 def fails(tier,source,binary):
  """Run one unit in one tier; True when that tier judges it failed."""
  if tier=='native':
@@ -17,6 +21,8 @@ def fails(tier,source,binary):
  args=[wolf,'conform-run',str(source),'--checked','--json'] if tier=='checked' else [lupin,'run',str(source)]
  p=subprocess.run(args,cwd=root,env=dict(env,LUPIN_STD=env['WOLF_STD']),stdout=subprocess.PIPE,text=True)
  sys.stdout.write(p.stdout);sys.stdout.flush()
+ # A checked run exits 0 even when the program traps; its verdict says how it ended.
+ if tier=='checked':return p.returncode!=0 or verdict(p.stdout)!='exit(0)'
  return p.returncode!=0
 failed=False
 p=subprocess.run([wolf,'test','--deny-warnings','--json','src'],cwd=root,env=env)
