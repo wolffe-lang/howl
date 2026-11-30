@@ -103,3 +103,45 @@ pub fn remote_name(text: str) -> str {
     for i in 0..path.len { if path[i..i + 1] == "/" { last = i + 1 } }
     copy path[last..]
 }
+
+/// The URL a -T upload of `name` goes to. A URL without a query whose path is
+/// empty or ends in "/" gets the file's last segment (after "/" or "\")
+/// appended, percent-encoded; a fragment is dropped. stdin ("-") never appends.
+pub fn upload_url(text: str, name: str) -> str {
+    let fragment = text.find("#") else text.len
+    let base = text[0..fragment]
+    if name == "-" || base.contains("?") { return copy base }
+    let bytes = name.bytes()
+    var last = 0
+    for i in 0..bytes.len {
+        if bytes[i] == 47 as byte || bytes[i] == 92 as byte { last = i + 1 }
+    }
+    let segment = escape(name[last..])
+    let scheme = base.find("://") else -3
+    if !base[scheme + 3..].contains("/") { return "{base}/{segment}" }
+    if !base.ends_with("/") { return copy base }
+    "{base}{segment}"
+}
+
+/// Percent-encode every byte but the unreserved ones, in upper-case hex.
+fn escape(text: str) -> str {
+    let digits = "0123456789ABCDEF"
+    let bytes = text.bytes()
+    var out = ""
+    for i in 0..bytes.len {
+        let c = bytes[i] as int
+        if c >= 48 && c <= 57 ||
+            c >= 65 && c <= 90 ||
+            c >= 97 && c <= 122 ||
+            c == 45 ||
+            c == 46 ||
+            c == 95 ||
+            c == 126 {
+            // An unreserved byte is ASCII, so it is a whole character.
+            out = "{out}{text[i..i + 1]}"
+        } else {
+            out = "{out}%{digits[c / 16..c / 16 + 1]}{digits[c % 16..c % 16 + 1]}"
+        }
+    }
+    out
+}
