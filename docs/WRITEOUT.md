@@ -1,7 +1,8 @@
 # Write-out surface
 
 The first light implemented fourteen scalars and seven literal/control forms;
-`-L` adds `url_effective`, `redirect_url` and `num_redirects`. Every remaining
+`-L` adds `url_effective`, `redirect_url` and `num_redirects`, and `-e` adds
+`referer`. Every remaining
 entry in the M1 contract belongs to the options follow-up and is refused by name with exit 2 before a connection. It is not replaced by an
 empty string, zero, or invented metadata. Unknown variables use the same explicit
 not-yet refusal until the complete option/format grammar arrives.
@@ -23,7 +24,7 @@ own-behavior refusal rows, not supposed curl-agreement rows.
 | `url_effective` | Implemented | `writeout-url_effective-*` |
 | `url` | Implemented | `writeout-url-*` |
 | `redirect_url` | Implemented | `writeout-redirect_url-*` |
-| `referer` | Not-yet: options follow-up | `writeout-not-yet-referer` |
+| `referer` | Implemented | `writeout-referer-*` |
 | `scheme` | Implemented | `writeout-scheme-*` |
 | `num_connects` | Implemented | `writeout-num_connects-*` |
 | `num_headers` | Implemented | `writeout-num_headers-*` |
