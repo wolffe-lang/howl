@@ -5,6 +5,8 @@ root=pathlib.Path(__file__).resolve().parent.parent
 pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
 if sys.argv[1:] not in ([],['--verify']):raise SystemExit('usage: fetch-oracle [--verify]')
 if str(root)!='/work':raise SystemExit('build the oracle only inside its pinned container at /work')
+for name in ('home','tmp'):(root/'target'/name).mkdir(parents=True,exist_ok=True)
+os.environ.update(HOME=str(root/'target/home'),TMPDIR=str(root/'target/tmp'),SHELL='/bin/sh')
 def sha(p):return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
 exe=pathlib.Path('/opt/howl-oracle/bin/curl')
 for library,filename in [('libssl','libssl.so.3'),('libcrypto','libcrypto.so.3'),('libnghttp2','libnghttp2.so.14'),('libz','libz.so.1')]:
