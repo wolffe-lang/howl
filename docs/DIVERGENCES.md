@@ -153,20 +153,36 @@ scheduling function covers both sides of it.
 
 ## Stdin uploads on a retry
 
-`-T -` with `--retry` is refused by name until its behaviour is decided: the
-oracle sends stdin again on a retry, empty, and exits 0. Its bytes are pinned in
-`tools/policy-test`.
+curl, retrying an upload read from stdin, sends the second request with an
+empty body, because stdin has already been read, and exits 0, so the server
+receives nothing and the command reports success. Howl stops where the retry
+would send stdin again, before any retry notice, with exit 65 and `seek callback
+returned error 2`, the line curl itself gives when a redirect would resend
+stdin. An upload from a file is still sent again, whole, on a retry.
 
-## Undecided resume and range replies
+## A directory as the upload
 
-Two cases are refused by name until their behaviour is decided, with the
-oracle's bytes pinned in `tools/policy-test`. While resuming, a 206 reply that
-names no range stops with exit 2 and `not yet implemented: a 206 reply without
-Content-Range when resuming`: the oracle exits 0 and drops the body when the
-output file exists, and exits 33 when writing to stdout. `-r` with `-T` stops
-before connecting with `not yet implemented: -r with -T`: the oracle sends the
-range as `Content-Range: bytes <range>/<file size>` with the whole file as the
-body.
+curl, given a directory with `-T`, sends a request with an empty body and exits
+0. Howl fails before connecting, as it and curl do for a file that does not
+exist: `cannot open '<name>'`, the usage line, and exit 26 with `Failed to
+open/read local data from file/application`.
+
+## A 206 without Content-Range while resuming
+
+curl, resuming into an existing file with `-C -`, takes a 206 reply that names
+no range, writes nothing and exits 0, so the file looks complete when it is
+not; resuming to stdout with `-C N`, it exits 33 for the same reply. Howl exits
+33 in both cases with curl's line, `HTTP server does not seem to support byte
+ranges. Cannot resume.`, and leaves the file as it was: a reply that does not
+say which bytes it carries cannot be checked against what was asked for.
+
+## A range with an upload
+
+curl, given `-r` with `-T`, sends the range as `Content-Range: bytes <range>/<file
+size>` but sends the whole file as the body, so the field and the body disagree;
+from stdin the field is not even well formed (`bytes 1-/-1`). Howl refuses the
+combination before connecting, with exit 2 and `ranged uploads are not supported
+(-r with -T)`.
 
 ## Matched ambiguities and quirks
 
