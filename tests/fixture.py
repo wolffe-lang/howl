@@ -18,6 +18,7 @@ def cases():
  for n in range(24):rows.append(dict(name=f'headers-{n:02d}',body=b'OK',mode='length',args=['-H',f'X-First: {n}','-H','Accept: custom','-H','X-Last: z','-A',f'fixture/{n}']))
  for n in range(20):rows.append(dict(name=f'remote-name-{n:02d}',body=b'file',mode='length',path=['/file.txt?q=2','/dir/','/a%20b%2Fc','/'][n%4],args=['-O']))
  for n in range(20):rows.append(dict(name=f'writeout-{n:02d}',body=b'body',mode='length',args=['-o','body','-w',['%{http_code}\n','%{size_download} %{size_upload}\n','%{method} %{http_version}\n','%{filename_effective}\n','%{num_headers} %{num_connects}\n'][n%5]]))
+ rows += [dict(name='fail-output-preserve',mode='length',status=404,body=b'error',args=['-f','-o','body'],inputs={'body':b'previous'}),dict(name='empty-output-preserve',mode='empty',body=b'',args=['-o','body'],inputs={'body':b'previous'}),dict(name='fail-output-absent',mode='length',status=404,body=b'error',args=['-f','-o','body']),dict(name='empty-output-absent',mode='empty',body=b'',args=['-o','body']),dict(name='zero-output-truncate',mode='length',body=b'',args=['-o','body'],inputs={'body':b'previous'})]
  rows += [dict(name='empty-reply',mode='empty',body=b'',args=[]),dict(name='truncated',mode='truncated',body=b'abc',args=[]),dict(name='informational',mode='info',body=b'OK',args=['-i'])]
  return rows
 
@@ -64,6 +65,7 @@ class Fixture:
 
 def execute(binary,row,base):
  work=base/row['name'];work.mkdir(parents=True);(work/'home').mkdir()
+ for name,data in row.get('inputs',{}).items():(work/name).write_bytes(data)
  alias=work/'curl';alias.symlink_to(pathlib.Path(binary).resolve())
  env={'PATH':'/usr/bin:/bin','HOME':str(work/'home'),'CURL_HOME':str(work/'home'),'XDG_CONFIG_HOME':str(work/'home'),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}
  url=f'http://127.0.0.1:{PORT}'+row.get('path','/case/'+row['name'])

@@ -9,8 +9,8 @@ entries=[dict(entry=k,format='%{'+k+'}',implemented=k in scalar) for k in allvar
 entries += [dict(entry=k,format=fmt,implemented=ok) for k,fmt,ok in [('stderr','%{stderr}marker',True),('stdout','%{stdout}marker',True),('percent','100%%',True),('newline','x\\n',True),('carriage-return','x\\r',True),('tab','x\\t',True),('literal','π🙂',True),('onerror','%{onerror}marker',False),('header','%header{content-length}',False),('header-all','%header{x:all:,}',False),('output','%output{stats}marker',False),('output-append','%output{>>stats}marker',False),('format-file','@format',False),('format-stdin','@-',False)]]
 if '--manifest' in __import__('sys').argv:
  print(json.dumps(entries,indent=2));raise SystemExit(0)
-binary=(root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl');failed=[]
 import hashlib,sys
+binary=pathlib.Path(sys.argv[sys.argv.index('--bin')+1] if '--bin' in sys.argv else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl');failed=[]
 identity={'pin':hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest(),'fixture':hashlib.sha256((root/'tests/fixture.py').read_bytes()).hexdigest(),'script':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
 reference=None
 if not oracle.exists():
@@ -29,8 +29,11 @@ with tempfile.TemporaryDirectory(prefix='writeout-',dir=root/'target') as d:
    if not good:failed.append(label);print('FAIL writeout-not-yet-'+label+' '+repr((p.returncode,p.stdout,p.stderr)),flush=True)
    else:print('PASS writeout-not-yet-'+label,flush=True)
    continue
-  for mode in ('length','chunked','close','info','empty','truncated'):
-   row=dict(name=f'writeout-{label}-{mode}',mode=mode,body=b'abc',chunk=2,trailers=True,args=['-w',e['format']])
+  for mode in ('length','chunked','chunked-notrailer','close','info','head','fail','empty','truncated'):
+   wire_mode='chunked' if mode=='chunked-notrailer' else 'length' if mode in ('head','fail') else mode
+   flags=['-I'] if mode=='head' else ['-f'] if mode=='fail' else []
+   if e['entry']=='filename_effective':flags+=['-o','body']
+   row=dict(name=f'writeout-{label}-{mode}',mode=wire_mode,body=b'abc',chunk=2,trailers=mode!='chunked-notrailer',status=404 if mode=='fail' else 200,args=[*flags,'-w',e['format']],inputs={'body':b'previous'} if e['entry']=='filename_effective' and mode in ('empty','fail') else {})
    values={}
    for name,exe in [('oracle',oracle),('howl',binary)]:
     if name=='oracle' and not oracle.exists():continue
