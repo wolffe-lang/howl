@@ -8,9 +8,11 @@ dependency is wolf-std. The behavioral reference is a signed, digest-pinned curl
 
 This is an experimental cleartext HTTP/1.1 GET/HEAD implementation, not yet a
 replacement for curl. It streams content-length, chunked and close-delimited
-bodies to stdout or a file in bounded chunks, including binary data. It supports
-`-o`, `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, and an initial
-scalar `-w` surface. Short flags can be bundled and their arguments attached or
+bodies to stdout or a file in bounded chunks, including binary data. The
+measured malformed-framing cases (invalid lengths, chunk sizes or terminators,
+early EOF) fail with the reference's exit status and message. It supports `-o`,
+`-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, and an initial scalar
+`-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
 slashes as the pinned reference does.
 
