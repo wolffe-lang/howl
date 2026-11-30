@@ -119,8 +119,13 @@ pub fn parse(args: List[str]) -> Options {
         if arg == "--help" || arg == "--manual" { o.action = "help"; continue }
         if arg == "--version" { o.action = "version"; continue }
         // howl draws no progress meter, so turning it off changes nothing.
-        if arg == "--http1.1" || arg == "--disable" || arg == "-q" || arg == "--no-progress-meter" { continue }
-        if arg == "--data-ascii" || arg == "--data-binary" || arg == "--data-raw" || arg == "--data-urlencode" {
+        if arg == "--http1.1" || arg == "--disable" || arg == "-q" || arg == "--no-progress-meter" {
+            continue
+        }
+        if arg == "--data-ascii" ||
+            arg == "--data-binary" ||
+            arg == "--data-raw" ||
+            arg == "--data-urlencode" {
             if i >= args.len {
                 o.problem = "option {arg}: requires parameter"
                 o.hint = true
@@ -174,7 +179,13 @@ pub fn parse(args: List[str]) -> Options {
                 o.action = "version"
             } else if k == "h" {
                 o.action = "help"
-            } else if k == "o" || k == "H" || k == "A" || k == "w" || k == "D" || k == "X" || k == "d" {
+            } else if k == "o" ||
+                k == "H" ||
+                k == "A" ||
+                k == "w" ||
+                k == "D" ||
+                k == "X" ||
+                k == "d" {
                 var value = ""
                 if at < keys.len {
                     value = copy keys[at..]
@@ -276,7 +287,13 @@ fn encode(bytes: List[byte], from: int, to: int) -> List[byte] {
     var out = List[byte]()
     for i in from..to {
         let c = bytes[i] as int
-        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126 {
+        if c >= 48 && c <= 57 ||
+            c >= 65 && c <= 90 ||
+            c >= 97 && c <= 122 ||
+            c == 45 ||
+            c == 46 ||
+            c == 95 ||
+            c == 126 {
             (mut out).push(bytes[i])
         } else if c == 32 {
             (mut out).push(43 as byte)
@@ -324,7 +341,7 @@ fn add_data(option: str, value: str, mut o: Options) {
     } else if option != "--data-raw" && value.starts_with("@") {
         let content = slurp(value[1..], option, mut o)
         for b in content {
-            if option == "--data-binary" || (b != 13 as byte && b != 10 as byte && b != 0 as byte) {
+            if option == "--data-binary" || b != 13 as byte && b != 10 as byte && b != 0 as byte {
                 (mut piece).push(b)
             }
         }
