@@ -22,8 +22,12 @@ for name,exe in [('oracle',oracle),('howl',binary)]:
 import importlib.util
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 REFUSED=b'curl: (7) Failed to connect to 127.0.0.1:18782 after N ms: Could not connect to server\n'
+NOTICE=b'Warning: Problem : connection refused. Retrying in 1 second. 1 retry left.\n'
 MOVED=b'HTTP/1.1 302 Moved\r\nLocation: http://127.0.0.1:18782/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
-ROWS=[('redirect-to-refused',dict(args=['-L'],urls=['{A}/start'],script=[MOVED]),REFUSED,1)]
+ROWS=[('redirect-to-refused',dict(args=['-L'],urls=['{A}/start'],script=[MOVED]),REFUSED,1),
+      ('retry-refused',dict(args=['--retry','1'],urls=['{R}/x'],script=[]),REFUSED,0),
+      ('retry-connrefused-only',dict(args=['--retry-connrefused'],urls=['{R}/x'],script=[]),REFUSED,0),
+      ('retry-warn-refused',dict(prefix=['-q','--no-progress-meter','--http1.1'],args=['--retry','1','--retry-connrefused'],urls=['{R}/x'],script=[]),REFUSED+NOTICE+REFUSED,0)]
 failed=[]
 for name,exe in [('oracle',oracle),('howl',binary)]:
  if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
