@@ -21,6 +21,8 @@
   judged nothing; a control unit that always traps now proves every tier.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Send the `-X`/`--request` method word verbatim, report it in
+  `%{method}`, and follow option errors with the usage line.
 - Serve scripted rows from two loopback listeners sharing one ordered
   script, recording every request with its body and connection, and capture
   each case family on its own.
