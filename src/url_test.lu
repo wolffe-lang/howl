@@ -6,7 +6,8 @@ fn main() -> () ! {invalid} {
     let a = url.parse("http://Example.test:8080/a/../b/./c?q=2#ignored")?
     assert(a.host == "example.test")
     assert(a.port == 8080)
-    assert(a.authority == "example.test:8080")
+    // The Host field keeps the host as written.
+    assert(a.authority == "Example.test:8080")
     assert(a.target == "/b/c?q=2")
     let b = url.parse("HTTP://127.0.0.1")?
     assert(b.target == "/")
@@ -27,4 +28,39 @@ fn main() -> () ! {invalid} {
     assert(rejected)
     assert(bad.port == 0)
     print("PASS url-roundtrip")
+    let base = "http://h:1/a/x?y=1"
+    let resolved0 = url.resolve(base, "b") else ""
+    assert(resolved0 == "http://h:1/a/b")
+    let resolved1 = url.resolve(base, "../b") else ""
+    assert(resolved1 == "http://h:1/b")
+    let resolved2 = url.resolve(base, "?q=1") else ""
+    assert(resolved2 == "http://h:1/a/x?q=1")
+    let resolved3 = url.resolve(base, "#f") else ""
+    assert(resolved3 == "http://h:1/a/x?y=1#f")
+    let resolved4 = url.resolve(base, "//g:2/b") else ""
+    assert(resolved4 == "http://g:2/b")
+    let resolved5 = url.resolve(base, "/a/../b/./c") else ""
+    assert(resolved5 == "http://h:1/b/c")
+    let resolved6 = url.resolve(base, "HTTP://g") else ""
+    assert(resolved6 == "http://g/")
+    let resolved7 = url.resolve("http://h/a/b/", "../c") else ""
+    assert(resolved7 == "http://h/a/c")
+    var refused = 0
+    for reference in ["foo://x/y", "http://[x/y", "http://h:99999/", "http://u@h/"] {
+        let target = url.resolve(base, reference) else |e| match e {
+            Unsupported => { refused += 1; "" },
+            BadIpv6 => { refused += 10; "" },
+            BadPort => { refused += 100; "" },
+            Credentials => { refused += 1000; "" },
+        }
+        assert(target == "")
+    }
+    assert(refused == 1111)
+    var raw = " /a b".bytes()
+    (mut raw).push(1 as byte)
+    (mut raw).push(195 as byte)
+    (mut raw).push(169 as byte)
+    (mut raw).push(32 as byte)
+    assert(url.location_text(raw, 0, raw.len) == "/a%20b%01%C3%A9")
+    print("PASS url-resolve")
 }
