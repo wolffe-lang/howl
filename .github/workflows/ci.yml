@@ -66,7 +66,7 @@ jobs:
             .oracle/version.txt
             .oracle/signature.log
   macos:
-    needs: [plan, linux]
+    needs: plan
     if: needs.plan.outputs.tier == 'full'
     runs-on: macos-14
     timeout-minutes: 30
@@ -81,18 +81,12 @@ jobs:
         with:
           path: .downloads
           key: howl-toolchain-${{ runner.os }}-${{ hashFiles('wolf-toolchain.toml') }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: linux-evidence
-          path: target/linux-evidence
-      - name: Replay the immutable Linux oracle capture natively
+      - name: Replay the committed oracle captures natively
         env:
           HOWL_REV: ${{ github.sha }}
           SHELL: /bin/sh
         run: |
           mkdir -p target/home target/tmp
           export HOME="$PWD/target/home" TMPDIR="$PWD/target/tmp"
-          cp target/linux-evidence/target/reference.json target/reference.json
-          cp target/linux-evidence/target/writeout-reference.json target/writeout-reference.json
           tools/fetch-toolchain
           tools/gate macos
