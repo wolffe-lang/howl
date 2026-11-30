@@ -50,6 +50,10 @@ pub struct Result {
     redirect: str,
     /// The Referer the last request sent from -e, empty when none.
     referer: str,
+    /// The final response's Retry-After value, empty when it had none.
+    retry_after: str,
+    /// Retries made for this URL.
+    retries: int,
 }
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
@@ -69,6 +73,8 @@ pub fn empty() -> Result {
         effective: "",
         redirect: "",
         referer: "",
+        retry_after: "",
+        retries: 0,
     }
 }
 
@@ -131,6 +137,15 @@ pub fn no_sink() -> Sink { Sink { fd: -2, path: "" } }
 /// Open a named sink when response processing first permits output.
 pub fn open_sink(mut out: Sink) -> () ! Errors {
     if out.fd == -1 { out.fd = fs_create(out.path) else |_| { return Write } }
+}
+
+/// Before another attempt: a file sink is closed and written afresh when
+/// output next arrives; stdout keeps what every attempt wrote.
+pub fn restart_sink(mut out: Sink) {
+    if out.path != "" && out.path != "-" {
+        if out.fd >= 0 { fs_close(out.fd) else |_| {} }
+        out.fd = -1
+    }
 }
 
 /// Close only a file this sink opened; stdout is borrowed and stays open.
@@ -532,6 +547,7 @@ pub fn transfer(
         stats.header_count = 0
         stats.location = ""
         stats.locations = 0
+        stats.retry_after = ""
         length = -1
         sized = false
         chunks = false
@@ -558,6 +574,9 @@ pub fn transfer(
                 if named(field, "location:") {
                     stats.locations += 1
                     if stats.locations == 1 { stats.location = url.location_text(field, 9, n) }
+                }
+                if named(field, "retry-after:") {
+                    stats.retry_after = str_from_utf8(field[12..n]) else ""
                 }
                 if named(field, "transfer-encoding:") {
                     let lower = (str_from_utf8(field[0..n]) else "").lower()
