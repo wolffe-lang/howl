@@ -16,6 +16,11 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Follow redirects with `-L`, `--max-redirs` and `--post301`/`--post302`/
+  `--post303`, resolving each Location against the URL it came from and
+  keeping custom Authorization, Cookie and Host fields on the first host and
+  port; report `url_effective`, `redirect_url` and `num_redirects`. A custom
+  Host field takes the Host position, and keeps the case it was given in.
 - Upload a file or chunked stdin with `-T`, appending the file name to a
   directory URL, and wait for a 100 reply before a body over 1 MiB or of
   unknown size; refuse `-T` of a directory, `-T .` and `-T` globs as not yet.
