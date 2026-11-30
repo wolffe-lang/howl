@@ -12,6 +12,7 @@ identity is this file's digest, the family file's digest and the oracle pin.
 import hashlib,importlib.util,json,os,pathlib,socket,struct,subprocess,tempfile,threading,time
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 PORT=18780
+UMASK=0o022
 CASES=ROOT/'tests/cases'
 PREFIX=['-q','-sS','--http1.1']
 # URL spellings for scripted rows. `localhost` is another host for redirect
@@ -244,6 +245,14 @@ def folder(name):
  return name+'.'+hashlib.sha256(name.encode()).hexdigest()[:8]
 
 def execute(binary,row,base):
+ """Run one row under umask 022, for the fixture's own directories and inputs
+ and for the client, which inherits it: captures record modes, so they must
+ not depend on the runner's umask. The caller's umask is restored after."""
+ before=os.umask(UMASK)
+ try:return execute_row(binary,row,base)
+ finally:os.umask(before)
+
+def execute_row(binary,row,base):
  work=base/folder(row['name']);work.mkdir(parents=True);(work/'home').mkdir()
  alias=work/'curl';alias.symlink_to(pathlib.Path(binary).resolve())
  if 'script' in row:return execute_script(binary,row,work)
