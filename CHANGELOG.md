@@ -21,6 +21,9 @@
   judged nothing; a control unit that always traps now proves every tier.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Serve scripted rows from two loopback listeners sharing one ordered
+  script, recording every request with its body and connection, and capture
+  each case family on its own.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
   native macOS replay of those captures rather than a system oracle.
