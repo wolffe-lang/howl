@@ -58,6 +58,14 @@ pub struct Options {
     retry_all: bool,
     /// --retry-connrefused: a refused connection is transient.
     retry_connrefused: bool,
+    /// -C -: resume from the output file's size.
+    resume_auto: bool,
+    /// -C N: resume at this byte offset; 0 is no resume.
+    resume_at: int,
+    /// -C was given, -C 0 included; it and -r exclude each other.
+    resume_given: bool,
+    /// -r: the range sent after "bytes=", empty for none.
+    range: str,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -146,6 +154,10 @@ pub fn parse(args: List[str]) -> Options {
         retry_max_ms: 0,
         retry_all: false,
         retry_connrefused: false,
+        resume_auto: false,
+        resume_at: 0,
+        resume_given: false,
+        range: "",
     }
     var i = 0, operands = false
     while i < args.len {
@@ -240,6 +252,8 @@ pub fn parse(args: List[str]) -> Options {
                 "--upload-file" => "T",
                 "--location" => "L",
                 "--referer" => "e",
+                "--continue-at" => "C",
+                "--range" => "r",
                 _ => { o.problem = "not yet implemented: {arg}"; return o },
             }
         }
@@ -275,7 +289,9 @@ pub fn parse(args: List[str]) -> Options {
                 k == "X" ||
                 k == "d" ||
                 k == "T" ||
-                k == "e" {
+                k == "e" ||
+                k == "C" ||
+                k == "r" {
                 var value = ""
                 if at < keys.len {
                     value = copy keys[at..]
@@ -314,6 +330,36 @@ pub fn parse(args: List[str]) -> Options {
                     // Only a final ";auto" is the flag; the rest is sent as given.
                     o.auto_referer = value.ends_with(";auto")
                     o.referer = if o.auto_referer then copy value[0..value.len - 5] else copy value
+                } else if k == "C" || k == "r" {
+                    // Measured: whichever of -C and -r comes second is refused.
+                    if k == "C" && o.range != "" || k == "r" && o.resume_given {
+                        o.note = "--continue-at is mutually exclusive with --range"
+                        o.problem = "option -{k}: is badly used here"
+                        o.hint = true
+                        return o
+                    }
+                    if k == "r" {
+                        if value == "" {
+                            o.problem = "option -r: blank argument where content is expected"
+                            o.hint = true
+                            return o
+                        }
+                        o.range = byte_range(value)
+                    } else if value == "-" {
+                        o.resume_auto = true
+                        o.resume_at = 0
+                        o.resume_given = true
+                    } else {
+                        let at = offset(value)
+                        if at < 0 {
+                            o.problem = "option -C: expected a proper numerical parameter"
+                            o.hint = true
+                            return o
+                        }
+                        o.resume_auto = false
+                        o.resume_at = at
+                        o.resume_given = true
+                    }
                 } else {
                     o.dump = copy value
                 }
@@ -338,11 +384,42 @@ pub fn parse(args: List[str]) -> Options {
             if name == "-" { o.problem = "not yet implemented: -T - with --retry" }
         }
     }
+    // Whether a range on an upload is sent the way curl sends it is not decided yet.
+    if o.problem == "" && o.range != "" && o.uploads.len > 0 {
+        o.problem = "not yet implemented: -r with -T"
+    }
     if o.problem == "" && o.uploads.len > 0 && o.posting && !o.get {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and POST (-d, --data)."
         o.warning = true
     }
     o
+}
+
+/// A -C offset: decimal digits only, no sign or blank, within a 64-bit
+/// integer; -1 for anything else.
+fn offset(value: str) -> int {
+    let b = value.bytes()
+    if b.len == 0 { return -1 }
+    var n = 0
+    for x in b {
+        let d = x as int - 48
+        if d < 0 || d > 9 { return -1 }
+        if n > 922337203685477580 || n == 922337203685477580 && d > 7 { return -1 }
+        n = n * 10 + d
+    }
+    n
+}
+
+/// The -r value as sent after "bytes=": one without "-" that starts with a
+/// digit keeps its leading digits and gains "-" (1 and 1,2 become 1-); any
+/// other value is sent as given.
+fn byte_range(value: str) -> str {
+    if value.contains("-") { return copy value }
+    let b = value.bytes()
+    var end = 0
+    while end < b.len && b[end] as int >= 48 && b[end] as int <= 57 { end += 1 }
+    if end == 0 { return copy value }
+    "{value[0..end]}-"
 }
 
 /// The result `integer` gives for a value that is not a decimal integer.
