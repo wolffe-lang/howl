@@ -38,6 +38,16 @@ pub struct Result {
     connects: int,
     uploaded: int,
     version: str,
+    /// The last request's method word.
+    method: str,
+    /// The final response's first Location, as URL text, and how many it had.
+    location: str,
+    locations: int,
+    /// Redirects followed, the URL fetched last, and the resolved Location of a
+    /// response that was not followed.
+    redirects: int,
+    effective: str,
+    redirect: str,
 }
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
@@ -50,7 +60,44 @@ pub fn empty() -> Result {
         connects: 0,
         uploaded: 0,
         version: "0",
+        method: "",
+        location: "",
+        locations: 0,
+        redirects: 0,
+        effective: "",
+        redirect: "",
     }
+}
+
+/// One request of a transfer: the first, or one after a followed redirect.
+pub struct Hop {
+    /// The request method word.
+    word: str,
+    /// The -T name the request uploads, "" when none.
+    upload: str,
+    /// Whether the request carries the -d data or the upload.
+    body: bool,
+    /// Whether the URL has the first URL's host and port; only then are custom
+    /// Authorization, Cookie and Host fields sent.
+    origin: bool,
+}
+
+/// The first request for a URL given the -T name it uploads.
+pub fn first(o: options.Options, upload: str) -> Hop {
+    Hop { word: verb(o, upload), upload: copy upload, body: upload != "" || body(o), origin: true }
+}
+
+/// Whether a custom field is sent: it has a colon and a value. An empty one
+/// only suppresses the default field of its name.
+fn keeps(field: str) -> bool {
+    let colon = field.find(":") else field.len
+    colon < field.len && field[colon + 1..].trim() != ""
+}
+
+/// Whether a custom field stays with its first host and port.
+fn private(field: str) -> bool {
+    let key = field.lower()
+    key.starts_with("authorization:") || key.starts_with("cookie:") || key.starts_with("host:")
 }
 
 /// A lazily opened byte sink; an absent response cannot truncate its output.
@@ -302,11 +349,14 @@ pub fn body(o: options.Options) -> bool { o.posting && !o.get }
 /// Construct the exact measured HTTP/1 field order, keeping custom order/duplicates.
 /// User-Agent is howl's published identity exception. Never traps.
 /// `size` is the body's length, -1 for a chunked stdin upload, -2 for no body.
-pub fn request(o: options.Options, endpoint: url.Endpoint, upload: str, size: int) -> str {
-    let method = verb(o, upload)
+/// Off the first URL's host and port, custom Authorization, Cookie and Host
+/// fields are left out, and the Host field is the URL's own again.
+pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) -> str {
+    let method = hop.word
     var host = true, agent = true, accept = true, length = true, kind = true
     var coding = true, expect = true
     for h in o.headers {
+        if !hop.origin && private(h) { continue }
         let key = h.lower()
         if key.starts_with("host:") { host = false }
         if key.starts_with("user-agent:") { agent = false }
@@ -318,12 +368,16 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, upload: str, size: in
     }
     var out = "{method} {endpoint.target} HTTP/1.1\r\n"
     if host { out = "{out}Host: {endpoint.authority}\r\n" }
+    // A custom Host field with a value takes the default's place.
+    for h in o.headers {
+        if hop.origin && h.lower().starts_with("host:") && keeps(h) { out = "{out}{h}\r\n" }
+    }
     if agent && o.agent != "" { out = "{out}User-Agent: {o.agent}\r\n" }
     if accept { out = "{out}Accept: */*\r\n" }
     for h in o.headers {
-        // An empty colon field suppresses the default without sending a field.
-        let colon = h.find(":") else h.len
-        if colon < h.len && h[colon + 1..].trim() != "" { out = "{out}{h}\r\n" }
+        if !hop.origin && private(h) { continue }
+        if h.lower().starts_with("host:") { continue }
+        if keeps(h) { out = "{out}{h}\r\n" }
     }
     // A body's fields follow the custom ones; a custom field of the same name
     // takes its place, and an empty one removes it.
@@ -332,7 +386,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, upload: str, size: in
         if coding { out = "{out}Transfer-Encoding: chunked\r\n" }
     } else if size >= 0 {
         if length { out = "{out}Content-Length: {size}\r\n" }
-        if upload == "" && kind {
+        if hop.upload == "" && kind {
             out = "{out}Content-Type: application/x-www-form-urlencoded\r\n"
         }
     }
@@ -407,32 +461,39 @@ fn send_body(
 /// Write, Short and BadChunk preserve their distinct observed curl exit classes.
 /// A body that expects a 100 waits for a reply first: none in time sends it, a
 /// 100 sends it, and a final response before it replaces it.
+/// With `follow`, a 3xx response with a Location ends the request after its
+/// header block: its body is never written.
 pub fn transfer(
     o: options.Options,
     endpoint: url.Endpoint,
-    upload: str,
+    hop: Hop,
+    follow: bool,
     mut output: Sink,
     mut dump: Sink,
     mut stats: Result,
 ) -> () ! Errors {
+    let upload = if hop.body then copy hop.upload else ""
     let source = open_source(upload)?
     defer release(source)
     var size = -2
-    if upload == "-" {
+    if !hop.body {
+        size = -2
+    } else if upload == "-" {
         size = -1
     } else if upload != "" {
         size = fs_size(upload) else |_| { return Unreadable(copy upload) }
-    } else if body(o) {
+    } else {
         size = o.data.len
     }
+    stats.method = copy hop.word
     let began = time.monotonic_ns()
     let fd = net_connect("{endpoint.host}:{endpoint.port}") else |e| match e {
         refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
         _ => { return io },
     }
-    stats.connects = 1
+    stats.connects += 1
     defer net_close(fd) else |_| {}
-    net_write_bytes(fd, request(o, endpoint, upload, size).bytes())?
+    net_write_bytes(fd, request(o, endpoint, hop, size).bytes())?
     var pending = false
     if size >= -1 {
         if expects(o, size) { pending = answered(fd, o.expect_ms)? }
@@ -449,6 +510,8 @@ pub fn transfer(
         if dump.fd != -2 { emit(mut dump, first)? }
         var count = 0, block = first.len
         stats.header_count = 0
+        stats.location = ""
+        stats.locations = 0
         length = -1
         sized = false
         chunks = false
@@ -472,6 +535,10 @@ pub fn transfer(
                     length = value
                     sized = true
                 }
+                if named(field, "location:") {
+                    stats.locations += 1
+                    if stats.locations == 1 { stats.location = url.location_text(field, 9, n) }
+                }
                 if named(field, "transfer-encoding:") {
                     let lower = (str_from_utf8(field[0..n]) else "").lower()
                     if lower.contains("chunked") { chunks = true }
@@ -494,6 +561,7 @@ pub fn transfer(
         if status >= 200 || ended { break }
     }
     if o.fail && status >= 400 { return Rejected(status) }
+    if follow && status >= 300 && status <= 399 && stats.location != "" { return }
     open_sink(mut output)?
     var downloaded = 0
     let protect = output.fd == 1 && output.path == "" && (os_isatty(1) else false)
