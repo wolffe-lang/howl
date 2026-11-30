@@ -127,6 +127,15 @@ The default User-Agent is `howl/0.1.0` instead of `curl/8.23.0`. The request
 comparison substitutes this one field value only. Custom header values and
 header order remain byte comparisons. No other request field is normalized.
 
+## Redirect targets howl cannot follow yet
+
+`-L` to an `https://` target stops with exit 1 and
+`Protocol "https" not supported (in redirect)`: howl has no TLS yet, while the
+oracle starts a handshake. A target with user information stops with exit 2 and
+`not yet implemented: credentials in a redirect target`, without printing the
+credential; the oracle sends it as Basic authorization. Both are howl-only rows
+in `tools/policy-test` until those features land.
+
 ## Matched ambiguities and quirks
 
 These are not divergences, and remain discoverable here:
@@ -144,10 +153,10 @@ These are not divergences, and remain discoverable here:
   `Expect: 100-continue`; smaller uploads do not. The body waits up to one second
   (`--expect100-timeout`) for a reply: a 100 or no reply sends it, and a final
   response in its place ends the transfer with that response.
-- On a redirect, explicit Authorization and Cookie fields are kept for the same
-  scheme, host and port. They are dropped when the host or the port changes, as
-  measured, and will be dropped on a scheme change too. Redirects arrive in the
-  next option milestone with a row for each case.
+- On a redirect, explicit Authorization, Cookie and Host fields are kept for the
+  first URL's host and port, the host compared without case. They are dropped
+  when the host or the port changes, and sent again when the chain returns, as
+  measured; a dropped Host field is rebuilt from the URL.
 - With three initial fields followed by one chunked trailer, `num_headers`
   reports `1`, the last field block. The manual says “the number of response
   headers in the most recent request (restarted at each redirect).” The wording
