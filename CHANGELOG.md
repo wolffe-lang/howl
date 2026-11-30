@@ -16,6 +16,9 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Fail a unit whose checked run traps. `wolf conform-run --checked` exits 0
+  even then, so the checked tier could not fail before and its earlier passes
+  judged nothing; a control unit that always traps now proves every tier.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
