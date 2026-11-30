@@ -16,6 +16,42 @@ pub fn program() -> str {
     if start == whole.len then "howl" else copy whole[start..]
 }
 
+fn writeout_supported(key: str) -> bool {
+    match key {
+        "http_code" | "response_code" | "http_version" | "method" |
+        "size_download" | "size_upload" | "size_header" | "num_headers" |
+        "num_connects" | "filename_effective" | "url" | "scheme" |
+        "url.scheme" | "urle.scheme" | "stderr" | "stdout" => true,
+        _ => false,
+    }
+}
+
+fn writeout_problem(format: str) -> str {
+    if format.starts_with("@") { return "not yet implemented: --write-out format input" }
+    let bytes = format.bytes()
+    var at = 0
+    while at < bytes.len {
+        if bytes[at] != 37 as byte { at += 1; continue }
+        if at + 1 >= bytes.len { break }
+        if bytes[at + 1] == 37 as byte { at += 2; continue }
+        if bytes[at + 1] == 123 as byte {
+            var end = at + 2
+            while end < bytes.len && bytes[end] != 125 as byte { end += 1 }
+            if end == bytes.len { return "not yet implemented: --write-out unterminated format" }
+            let key = str_from_utf8(bytes[at + 2..end]) else ""
+            if !writeout_supported(key) { return "not yet implemented: --write-out variable '{key}'" }
+            at = end + 1
+            continue
+        }
+        let rest = format[at..]
+        if rest.starts_with("%header{{") || rest.starts_with("%output{{") || rest.starts_with("%time{{") {
+            return "not yet implemented: --write-out directive"
+        }
+        at += 1
+    }
+    ""
+}
+
 /// Parse bundled short flags and attached/detached option arguments.
 /// Unsupported milestone options become a named problem, never a silent no-op.
 pub fn parse(args: List[str]) -> Options {
@@ -69,5 +105,6 @@ pub fn parse(args: List[str]) -> Options {
             } else { o.problem = "not yet implemented: -{k}"; return o }
         }
     }
+    if o.writeout != "" { o.problem = writeout_problem(o.writeout) }
     o
 }

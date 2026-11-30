@@ -7,7 +7,12 @@ use url
 pub error Errors = {closed, timeout, io, invalid, Write, Binary(int), Short(int), BadChunk(int), Rejected(int), BadStatus(str), BadMajor, BadMinor}
 
 /// Transfer counters and the final status; bodies are never stored here.
-pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int }
+pub struct Result { status: int, downloaded: int, header_bytes: int, header_count: int, connects: int, version: str }
+
+/// Counters before a socket or response exists; failures retain subsequent progress.
+pub fn empty() -> Result {
+    Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0, connects: 0, version: "0" }
+}
 
 fn octet(fd: int) -> byte ! Errors {
     var value = 0 as byte
@@ -62,7 +67,7 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
     n
 }
 
-fn write_body(fd: int, output: int, count: int, protect: bool) -> int ! Errors {
+fn write_body(fd: int, output: int, count: int, protect: bool, mut stats: Result) -> int ! Errors {
     var left = count, done = 0
     loop {
         var took = 0, finished = false, binary_size = 0
@@ -75,6 +80,7 @@ fn write_body(fd: int, output: int, count: int, protect: bool) -> int ! Errors {
                 _ => { return io },
             }
             took = bytes.len
+            stats.downloaded += took
             if protect {
                 for b in bytes { if b == 0 as byte { binary_size = bytes.len } }
             }
@@ -116,8 +122,9 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
 
 /// Stream one cleartext GET/HEAD to output, with optional raw header duplication.
 /// Write, Short and BadChunk preserve their distinct observed curl exit classes.
-pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: int) -> Result ! Errors {
+pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: int, mut stats: Result) -> () ! Errors {
     let fd = net_connect("{endpoint.host}:{endpoint.port}") else |_| { return io }
+    stats.connects = 1
     defer net_close(fd) else |_| {}
     net_write_bytes(fd, request(o, endpoint).bytes())?
     var total_headers = 0, status = 0, length = -1, chunks = false, count = 0
@@ -137,6 +144,8 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
             status = decimal(token) else |_| { return BadStatus(copy token) }
             if status < 100 { return BadStatus(copy token) }
         }
+        stats.status = status
+        stats.version = copy words[0][5..]
         count = 0
         length = -1
         chunks = false
@@ -152,6 +161,8 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
             if block.len > 262144 { return invalid }
         }
         total_headers += block.len
+        stats.header_bytes = total_headers
+        stats.header_count = count
         if o.include || o.head { emit(output, block)? }
         if dump >= 0 { emit(dump, block)? }
         if status >= 200 { break }
@@ -164,19 +175,23 @@ pub fn transfer(o: options.Options, endpoint: url.Endpoint, output: int, dump: i
             loop {
                 let size = chunk_length(line(fd)?)?
                 if size == 0 {
+                    var trailer_count = 0
                     loop {
                         let trailer = line(fd)?
                         if trailer.len == 2 && trailer[0] == 13 as byte { break }
+                        trailer_count += 1
+                        stats.header_count = trailer_count
+                        stats.header_bytes += trailer.len
                         if o.include { emit(output, trailer)? }
                         if dump >= 0 { emit(dump, trailer)? }
                     }
                     break
                 }
-                downloaded += write_body(fd, output, size, protect)?
+                downloaded += write_body(fd, output, size, protect, mut stats)?
                 let cr = octet(fd)?, lf = octet(fd)?
                 if cr != 13 as byte || lf != 10 as byte { return invalid }
             }
-        } else { downloaded = write_body(fd, output, length, protect)? }
+        } else { downloaded = write_body(fd, output, length, protect, mut stats)? }
     }
-    Result { status: status, downloaded: downloaded, header_bytes: total_headers, header_count: count }
+    stats.downloaded = downloaded
 }

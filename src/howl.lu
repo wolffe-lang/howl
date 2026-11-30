@@ -14,46 +14,50 @@ fn value(key: str, r: http1.Result, address: str, file: str, head: bool) -> str 
         if r.status < 100 { return "0{r.status}" }
         return "{r.status}"
     }
-    if key == "http_version" { return "1.1" }
+    if key == "http_version" { return copy r.version }
     if key == "method" { return if head then "HEAD" else "GET" }
-    if key == "size_download" || key == "size_delivered" { return "{r.downloaded}" }
-    if key == "size_upload" || key == "num_redirects" || key == "num_retries" || key == "conn_id" || key == "urlnum" || key == "xfer_id" || key == "exitcode" { return "0" }
-    if key == "num_connects" { return "1" }
+    if key == "size_download" { return "{r.downloaded}" }
+    if key == "size_upload" { return "0" }
+    if key == "num_connects" { return "{r.connects}" }
     if key == "num_headers" { return "{r.header_count}" }
     if key == "size_header" { return "{r.header_bytes}" }
     if key == "filename_effective" { return copy file }
-    if key == "url_effective" || key == "url" { return copy address }
+    if key == "url" { return copy address }
     if key == "scheme" || key == "url.scheme" || key == "urle.scheme" { return "http" }
-    if key == "errormsg" || key == "content_type" || key == "redirect_url" || key == "referer" { return "" }
-    eprint("{options.program()}: unknown --write-out variable: '{key}'")
+    assert(false, "write-out dispatch must follow option preflight")
     ""
 }
 
 fn writeout(format: str, r: http1.Result, address: str, file: str, head: bool) {
+    let bytes = format.bytes()
     var at = 0, fd = 1
-    while at < format.len {
-        let c = format[at..at + 1]
-        if c == "%" && at + 1 < format.len {
-            let next = format[at + 1..at + 2]
-            if next == "%" { fs_write_chunk(fd, "%".bytes()) else |_| {}; at += 2; continue }
-            if next == "{{" {
-                let end = format[at + 2..].find("}}") else format.len
-                if end < format.len - at - 2 {
-                    let key = format[at + 2..at + 2 + end]
+    while at < bytes.len {
+        let c = bytes[at]
+        if c == 37 as byte && at + 1 < bytes.len {
+            let next = bytes[at + 1]
+            if next == 37 as byte { fs_write_chunk(fd, [37 as byte]) else |_| {}; at += 2; continue }
+            if next == 123 as byte {
+                var end = at + 2
+                while end < bytes.len && bytes[end] != 125 as byte { end += 1 }
+                if end < bytes.len {
+                    let key = str_from_utf8(bytes[at + 2..end]) else ""
                     if key == "stderr" { fd = 2 }
                     else if key == "stdout" { fd = 1 }
                     else { fs_write_chunk(fd, value(key, r, address, file, head).bytes()) else |_| {} }
-                    at += end + 3
+                    at = end + 1
                     continue
                 }
             }
         }
-        if c == "\\" && at + 1 < format.len {
-            let next = format[at + 1..at + 2]
-            let escape = if next == "n" then "\n" else if next == "r" then "\r" else if next == "t" then "\t" else "\\"
-            fs_write_chunk(fd, escape.bytes()) else |_| {}
-            at += if next == "n" || next == "r" || next == "t" then 2 else 1
-        } else { fs_write_chunk(fd, c.bytes()) else |_| {}; at += 1 }
+        if c == 92 as byte && at + 1 < bytes.len {
+            let next = bytes[at + 1]
+            var escaped = 92 as byte
+            if next == 110 as byte { escaped = 10 as byte }
+            else if next == 114 as byte { escaped = 13 as byte }
+            else if next == 116 as byte { escaped = 9 as byte }
+            fs_write_chunk(fd, [escaped]) else |_| {}
+            at += if escaped == 92 as byte then 1 else 2
+        } else { fs_write_chunk(fd, [c]) else |_| {}; at += 1 }
     }
 }
 
@@ -83,17 +87,18 @@ fn run(o: options.Options) -> int {
             else if o.dump != "" { dump = fs_create(o.dump) else |_| { diagnostic(o, 23, "Failed writing body"); return 23 } }
             defer { if dump > 2 { fs_close(dump) else |_| {} } }
             var code = 0
-            let r = http1.transfer(o, endpoint, output, dump) else |e| match e {
-                Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22; http1.Result { status: status, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18; http1.Result { status: 200, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                Write => { diagnostic(o, 23, "Failed writing body"); code = 23; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                closed => { diagnostic(o, 52, "Empty reply from server"); code = 52; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                BadStatus(token) => { diagnostic(o, 1, "Malformed HTTP status code: {token}"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                BadMinor => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
-                _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56; http1.Result { status: 0, downloaded: 0, header_bytes: 0, header_count: 0 } },
+            var r = http1.empty()
+            http1.transfer(o, endpoint, output, dump, mut r) else |e| match e {
+                Rejected(status) => { diagnostic(o, 22, "The requested URL returned error: {status}"); code = 22; () },
+                Short(left) => { diagnostic(o, 18, "end of response with {left} bytes missing"); code = 18; () },
+                Binary(size) => { diagnostic(o, 23, "client returned ERROR on write of {size} bytes"); code = 23; () },
+                Write => { diagnostic(o, 23, "Failed writing body"); code = 23; () },
+                closed => { diagnostic(o, 52, "Empty reply from server"); code = 52; () },
+                BadStatus(token) => { diagnostic(o, 1, "Malformed HTTP status code: {token}"); code = 1; () },
+                BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1; () },
+                BadMinor => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; () },
+                invalid => { diagnostic(o, 1, "Unsupported HTTP/1 subversion in response"); code = 1; () },
+                _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56; () },
             }
             if o.writeout != "" { writeout(o.writeout, r, address, file, o.head) }
             result = code
