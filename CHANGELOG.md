@@ -18,6 +18,11 @@
 - Show an empty status field quoted in the malformed-status diagnostic.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Retry transient failures with `--retry`, `--retry-delay`,
+  `--retry-max-time`, `--retry-all-errors` and `--retry-connrefused`: the
+  measured backoff, Retry-After and budget rules in one pure scheduling
+  function, the notices word for word, and `num_retries`; refuse `-T -` with
+  `--retry` as not yet.
 - Send `-e`/`--referer` after Accept, and with `;auto` name the previous URL,
   without its fragment, on each request after a redirect; report `referer`.
 - Follow redirects with `-L`, `--max-redirs` and `--post301`/`--post302`/
