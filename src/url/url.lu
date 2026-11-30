@@ -69,7 +69,10 @@ pub fn parse(text: str) -> Endpoint ! {invalid} {
         let c = rest[i..i + 1]
         if c == "/" || c == "?" || c == "#" { end = i; break }
     }
-    let auth = rest[0..end].lower()
+    // The Host field keeps the host as written; connecting and comparing use
+    // the lower-case form.
+    let given = rest[0..end]
+    let auth = given.lower()
     if auth == "" || auth.contains("@") || auth.contains("[") || auth.contains("]") {
         return invalid
     }
@@ -77,7 +80,7 @@ pub fn parse(text: str) -> Endpoint ! {invalid} {
     let host = auth[0..colon]
     if host == "" { return invalid }
     let port = if colon < auth.len then port_number(auth[colon + 1..])? else 80
-    let authority = if port == 80 then copy host else "{host}:{port}"
+    let authority = if port == 80 then copy given[0..colon] else "{given[0..colon]}:{port}"
     let fragment = rest[end..].find("#") else rest.len - end
     let reference = rest[end..end + fragment]
     let query = reference.find("?") else reference.len
@@ -144,4 +147,113 @@ fn escape(text: str) -> str {
         }
     }
     out
+}
+
+/// Why a redirect target cannot be followed.
+pub error Target = {BadIpv6, BadPort, Unsupported, Credentials}
+
+/// A Location value as URL text: the bytes from..to with surrounding SP and
+/// HTAB dropped, and each control, space, DEL or non-ASCII byte percent-encoded
+/// in upper case; existing escapes and every other byte are kept.
+pub fn location_text(bytes: List[byte], from: int, to: int) -> str {
+    let digits = "0123456789ABCDEF".bytes()
+    var start = from, end = to
+    while start < end && (bytes[start] == 32 as byte || bytes[start] == 9 as byte) { start += 1 }
+    while end > start && (bytes[end - 1] == 32 as byte || bytes[end - 1] == 9 as byte) { end -= 1 }
+    var out = List[byte]()
+    for i in start..end {
+        let c = bytes[i] as int
+        if c <= 32 || c >= 127 {
+            (mut out).push(37 as byte)
+            (mut out).push(digits[c / 16])
+            (mut out).push(digits[c % 16])
+        } else {
+            (mut out).push(bytes[i])
+        }
+    }
+    // Every byte left is printable ASCII, so the text is valid UTF-8.
+    str_from_utf8(out) else ""
+}
+
+/// The index of the colon ending a reference's scheme, or -1 without one.
+fn scheme_end(text: str) -> int {
+    let b = text.bytes()
+    for i in 0..b.len {
+        let c = b[i] as int
+        let alpha = c >= 65 && c <= 90 || c >= 97 && c <= 122
+        if c == 58 { return if i > 0 then i else -1 }
+        if !alpha && (i == 0 || !(c >= 48 && c <= 57 || c == 43 || c == 45 || c == 46)) {
+            return -1
+        }
+    }
+    -1
+}
+
+/// The path of `text` (from `at`) with dot segments removed, then its query
+/// and fragment unchanged.
+fn rebuild(head: str, text: str, at: int) -> str {
+    var end = text.len
+    for i in at..text.len {
+        let c = text[i..i + 1]
+        if c == "?" || c == "#" { end = i; break }
+    }
+    "{head}{normalize(text[at..end])}{text[end..]}"
+}
+
+/// An absolute URL with its scheme in lower case and its path normalized. Only
+/// http, https and ftp are schemes a redirect may name; user information, a
+/// bracketed host and a port outside 0..65535 are refused by name.
+pub fn absolute(text: str) -> str ! Target {
+    let whole = if text.contains("://") then copy text else "http://{text}"
+    let colon = scheme_end(whole)
+    if colon < 0 || !whole[colon..].starts_with("://") { return Unsupported }
+    let scheme = whole[0..colon].lower()
+    if scheme != "http" && scheme != "https" && scheme != "ftp" { return Unsupported }
+    let after = colon + 3
+    var end = whole.len
+    for i in after..whole.len {
+        let c = whole[i..i + 1]
+        if c == "/" || c == "?" || c == "#" { end = i; break }
+    }
+    let auth = whole[after..end]
+    if auth.contains("@") { return Credentials }
+    if auth.contains("[") || auth.contains("]") { return BadIpv6 }
+    let port = auth.find(":") else auth.len
+    if port < auth.len && auth.len > port + 1 {
+        let digits = auth[port + 1..]
+        var n = 0
+        for b in digits.bytes() {
+            let d = b as int - 48
+            if d < 0 || d > 9 || n > 65535 { return BadPort }
+            n = n * 10 + d
+        }
+        if n > 65535 { return BadPort }
+    }
+    rebuild("{scheme}://{auth}", whole, end)
+}
+
+/// Resolve a Location (already location_text) against the absolute URL it
+/// came from, RFC 3986 section 5.2: by scheme, by authority, by path, by
+/// query, by fragment, or relative to the base's directory.
+pub fn resolve(base: str, reference: str) -> str ! Target {
+    let whole = absolute(base)?
+    let colon = whole.find("://") else 0
+    var end = whole.len
+    for i in colon + 3..whole.len {
+        let c = whole[i..i + 1]
+        if c == "/" || c == "?" || c == "#" { end = i; break }
+    }
+    let origin = whole[0..end]
+    let hash = whole.find("#") else whole.len
+    let unhashed = whole[end..hash]
+    let query = unhashed.find("?") else unhashed.len
+    let path = if query == 0 then "/" else copy unhashed[0..query]
+    if scheme_end(reference) > 0 { return absolute(reference) }
+    if reference.starts_with("//") { return absolute("{whole[0..colon]}:{reference}") }
+    if reference.starts_with("/") { return rebuild(origin, reference, 0) }
+    if reference.starts_with("?") { return "{origin}{path}{reference}" }
+    if reference.starts_with("#") { return "{origin}{unhashed}{reference}" }
+    var slash = 0
+    for i in 0..path.len { if path[i..i + 1] == "/" { slash = i } }
+    rebuild(origin, "{path[0..slash + 1]}{reference}", 0)
 }
