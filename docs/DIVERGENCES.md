@@ -119,9 +119,10 @@ For the fixed loopback refusal row, the diagnostic remains exactly
 The named `connect-refusal-duration-ms` comparison checks only that numeric field
 structurally (bounded by the row's deadline); every other byte, stdout `000` and
 exit 7 remains exact. `tools/connect-test` holds both programs' refusal classes.
-The same holds for a refusal inside a redirect chain (`-L` to a refused port):
-that row is in `tools/connect-test` with the oracle's bytes pinned, not in the
-redirect family, because loopback load can move `N`.
+The same holds for a refusal inside a redirect chain (`-L` to a refused port)
+or a retry (`--retry` with and without `--retry-connrefused`): those rows are in
+`tools/connect-test` with the oracle's bytes pinned, not in the byte families,
+because loopback load can move `N`.
 No arbitrary stderr, address, status, or body normalization is permitted.
 
 ## User-Agent
@@ -138,6 +139,17 @@ oracle starts a handshake. A target with user information stops with exit 2 and
 `not yet implemented: credentials in a redirect target`, without printing the
 credential; the oracle sends it as Basic authorization. Both are howl-only rows
 in `tools/policy-test` until those features land.
+
+## A Retry-After that ends exactly at the retry budget
+
+With `--retry-max-time`, howl stops retrying at once, with the oracle's warning,
+when a `Retry-After` would end past the budget, and still waits when it would
+end exactly at it. The oracle answered that exact case both ways: with
+`Retry-After: 2` and `--retry-max-time 2`, its runs stopped in every capture
+and in two of three runs within one gate take, and retried in the third. That
+fits stopping only past the budget, with its elapsed time counted in whole
+milliseconds (a reply in under one millisecond leaves it exactly at the budget). No byte row sits at that boundary; the unit test of the
+scheduling function covers both sides of it.
 
 ## Stdin uploads on a retry
 
