@@ -271,8 +271,8 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
         if key.starts_with("accept:") { accept = false }
     }
     var out = "{method} {endpoint.target} HTTP/1.1\r\n"
-    if host { out = "{out}Host: {endpoint.authority}\r\n" }
     if agent && o.agent != "" { out = "{out}User-Agent: {o.agent}\r\n" }
+    if host { out = "{out}Host: {endpoint.authority}\r\n" }
     if accept { out = "{out}Accept: */*\r\n" }
     for h in o.headers {
         // An empty colon field suppresses the default without sending a field.
