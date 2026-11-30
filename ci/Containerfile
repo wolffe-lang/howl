@@ -6,27 +6,29 @@ FROM docker.io/library/ubuntu@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c2
 # build. The snapshot precedes the oracle's first build on the same day.
 ENV DEBIAN_FRONTEND=noninteractive HOME=/work/target/home TMPDIR=/work/target/tmp SHELL=/bin/sh
 COPY bootstrap/ca-certificates_20260816ubuntu0.24.04.2_all.deb /pins/bootstrap-ca.deb
-# The snapshot mirror sometimes answers 503: each apt fetch is retried a
-# bounded number of times with growing pauses, and its last failure names
-# itself as a fetch failure (exit 75), never a gate verdict.
+# The snapshot mirror sometimes answers 503 or stalls. Each network fetch is
+# retried by ci/apt-retry (5 attempts, pauses 30+60+90+120 s) and every
+# attempt is bounded by timeout: update 240 s, package fetch 900 s, pinned
+# download 240 s, each plus 30 s to kill. Worst case 3 ladders:
+# 5*270+300 + 5*930+300 + 5*270+300 = 8250 s (137.5 min); the last failure
+# names itself as a fetch failure (exit 75), never a gate verdict. The
+# install itself only unpacks already fetched archives (--no-download).
 COPY apt-retry /pins/apt-retry
 RUN sh -ec ' \
   snapshot=20261129T220000Z; \
+  pinned="libssl-dev=3.0.13-0ubuntu3.16 libssl3t64=3.0.13-0ubuntu3.16 libnghttp2-dev=1.59.0-1ubuntu0.4 libnghttp2-14=1.59.0-1ubuntu0.4 zlib1g-dev=1:1.3.dfsg-3.1ubuntu2.3 zlib1g=1:1.3.dfsg-3.1ubuntu2.3"; \
+  tools="build-essential ca-certificates curl gnupg pkg-config python3 clang lld"; \
   printf "%s\n" "Acquire::Retries \"5\";" "Acquire::http::Timeout \"60\";" "Acquire::https::Timeout \"60\";" > /etc/apt/apt.conf.d/80-retries; \
   mkdir -p /work/target/home /work/target/tmp /opt/oracle-packages /etc/ssl/certs; \
   for read in 1 2; do printf "%s  %s\n" f9fbacd417b515450b831032cc39d18059e9874e67525679a43c16071dabf9a0 /pins/bootstrap-ca.deb | sha256sum -c -; done; \
   dpkg-deb -x /pins/bootstrap-ca.deb /pins/bootstrap-ca; \
   find /pins/bootstrap-ca/usr/share/ca-certificates -name "*.crt" -type f -exec cat {} + > /etc/ssl/certs/ca-certificates.crt; \
   test -s /etc/ssl/certs/ca-certificates.crt; \
-  sh /pins/apt-retry 5 apt-get -o APT::Update::Error-Mode=any update --snapshot "$snapshot"; \
-  sh /pins/apt-retry 5 apt-get --snapshot "$snapshot" install -y --no-install-recommends build-essential ca-certificates curl gnupg pkg-config python3 clang lld \
-    libssl-dev=3.0.13-0ubuntu3.16 libssl3t64=3.0.13-0ubuntu3.16 \
-    libnghttp2-dev=1.59.0-1ubuntu0.4 libnghttp2-14=1.59.0-1ubuntu0.4 \
-    zlib1g-dev=1:1.3.dfsg-3.1ubuntu2.3 zlib1g=1:1.3.dfsg-3.1ubuntu2.3; \
+  sh /pins/apt-retry 5 timeout --kill-after=30 240 apt-get -o APT::Update::Error-Mode=any update --snapshot "$snapshot"; \
+  sh /pins/apt-retry 5 timeout --kill-after=30 900 apt-get --snapshot "$snapshot" install --download-only -y --no-install-recommends $tools $pinned; \
+  apt-get --snapshot "$snapshot" install --no-download -y --no-install-recommends $tools $pinned; \
   cd /opt/oracle-packages; \
-  sh /pins/apt-retry 5 apt-get --snapshot "$snapshot" download libssl-dev=3.0.13-0ubuntu3.16 libssl3t64=3.0.13-0ubuntu3.16 \
-    libnghttp2-dev=1.59.0-1ubuntu0.4 libnghttp2-14=1.59.0-1ubuntu0.4 \
-    zlib1g-dev=1:1.3.dfsg-3.1ubuntu2.3 zlib1g=1:1.3.dfsg-3.1ubuntu2.3; \
+  sh /pins/apt-retry 5 timeout --kill-after=30 240 apt-get --snapshot "$snapshot" download $pinned; \
   dpkg-query -W | tr "\t" "=" | sort > /opt/ci-packages.txt; \
   rm -rf /var/lib/apt/lists/* /pins'
 WORKDIR /work
