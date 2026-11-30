@@ -1,8 +1,8 @@
 # Write-out surface
 
-The first light implements fourteen scalars and seven literal/control forms.
-Every remaining entry in the M1 contract belongs to the options follow-up and
-is refused by name with exit 2 before a connection. It is not replaced by an
+The first light implemented fourteen scalars and seven literal/control forms;
+`-L` adds `url_effective`, `redirect_url` and `num_redirects`. Every remaining
+entry in the M1 contract belongs to the options follow-up and is refused by name with exit 2 before a connection. It is not replaced by an
 empty string, zero, or invented metadata. Unknown variables use the same explicit
 not-yet refusal until the complete option/format grammar arrives.
 
@@ -20,14 +20,14 @@ own-behavior refusal rows, not supposed curl-agreement rows.
 | `method` | Implemented | `writeout-method-*` |
 | `content_type` | Not-yet: options follow-up | `writeout-not-yet-content_type` |
 | `filename_effective` | Implemented | `writeout-filename_effective-*` |
-| `url_effective` | Not-yet: options follow-up | `writeout-not-yet-url_effective` |
+| `url_effective` | Implemented | `writeout-url_effective-*` |
 | `url` | Implemented | `writeout-url-*` |
-| `redirect_url` | Not-yet: options follow-up | `writeout-not-yet-redirect_url` |
+| `redirect_url` | Implemented | `writeout-redirect_url-*` |
 | `referer` | Not-yet: options follow-up | `writeout-not-yet-referer` |
 | `scheme` | Implemented | `writeout-scheme-*` |
 | `num_connects` | Implemented | `writeout-num_connects-*` |
 | `num_headers` | Implemented | `writeout-num_headers-*` |
-| `num_redirects` | Not-yet: options follow-up | `writeout-not-yet-num_redirects` |
+| `num_redirects` | Implemented | `writeout-num_redirects-*` |
 | `num_retries` | Not-yet: options follow-up | `writeout-not-yet-num_retries` |
 | `conn_id` | Not-yet: options follow-up | `writeout-not-yet-conn_id` |
 | `urlnum` | Not-yet: options follow-up | `writeout-not-yet-urlnum` |
