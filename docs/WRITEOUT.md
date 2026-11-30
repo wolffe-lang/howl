@@ -71,4 +71,5 @@ own-behavior refusal rows, not supposed curl-agreement rows.
 Timing/rate/endpoint fields, TLS backend fields and all-values `json` are outside
 this deterministic first-light set; no blanket normalization is introduced.
 Progress presentation and `-v` are also not-yet, assigned to the options follow-up.
+`--no-progress-meter` is accepted and changes nothing, since howl draws no meter.
 They are not represented by fabricated progress counters or trace events.
