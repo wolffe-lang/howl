@@ -18,6 +18,9 @@
 - Show an empty status field quoted in the malformed-status diagnostic.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Post `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
+  `--data-urlencode` data, or send it as a query with `-G`; warn when `-d`
+  meets `-I`; accept `--no-progress-meter`.
 - Send the `-X`/`--request` method word verbatim, report it in
   `%{method}`, and follow option errors with the usage line.
 - Serve scripted rows from two loopback listeners sharing one ordered
