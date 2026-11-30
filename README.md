@@ -96,7 +96,9 @@ family's capture names the fixture server's digest, its own case file's digest
 and the oracle pin, so a change to one family leaves the others' captures
 alone. macOS builds howl and replays those committed captures against the same
 fixture, refusing any capture whose server, case file, script or oracle-pin
-digest differs.
+digest differs. The macOS file system ignores letter case, so no two row names
+may be equal under case folding (`tools/fixture-test` refuses such a pair), and
+each row's scratch directory is its name followed by a digest of it.
 macOS's own curl is never an oracle. Linux-only full-device reference rows are
 not described as native macOS measurements. CI has a Linux PR tier and a full
 Linux/macOS tier for the `full-matrix` or `release-matrix` labels, scheduled runs,
