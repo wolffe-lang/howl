@@ -257,3 +257,9 @@ pub fn resolve(base: str, reference: str) -> str ! Target {
     for i in 0..path.len { if path[i..i + 1] == "/" { slash = i } }
     rebuild(origin, "{path[0..slash + 1]}{reference}", 0)
 }
+
+/// A URL without its fragment.
+pub fn without_fragment(text: str) -> str {
+    let hash = text.find("#") else text.len
+    copy text[0..hash]
+}
