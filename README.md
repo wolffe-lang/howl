@@ -12,7 +12,8 @@ bodies to stdout or a file in bounded chunks, including binary data. The
 measured malformed-framing cases (invalid lengths, chunk sizes or terminators,
 early EOF) fail with the reference's exit status and message. It supports `-o`,
 `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, `-X` (the method word, sent
-verbatim), and an initial scalar
+verbatim), form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
+`--data-urlencode`, `-G` (the data as the query of a GET), and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
 slashes as the pinned reference does.
