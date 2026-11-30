@@ -669,7 +669,8 @@ pub fn transfer(
         if status == 206 {
             // Decided: a 206 that names no range cannot be checked, so it is 33
             // as well (the oracle drops it quietly into a file).
-            if !has_range || range_start >= 0 && range_start != hop.offset { return Unresumable }
+            if !has_range { return }
+            if range_start >= 0 && range_start != hop.offset { return Unresumable }
         } else {
             if sized && length == hop.offset { return }
             return Unresumable
