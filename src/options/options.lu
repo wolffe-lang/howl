@@ -378,12 +378,6 @@ pub fn parse(args: List[str]) -> Options {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and HEAD (-I, --head)."
         o.warning = true
     }
-    // Whether stdin is sent again, empty, on a retry is not decided yet.
-    if o.problem == "" && o.retries > 0 {
-        for name in o.uploads {
-            if name == "-" { o.problem = "not yet implemented: -T - with --retry" }
-        }
-    }
     // Decided: a range on an upload is refused before anything is sent (the oracle
     // sends the whole file under a Content-Range naming part of it).
     if o.problem == "" && o.range != "" && o.uploads.len > 0 {
