@@ -1,3 +1,4 @@
+use std.net
 use std.time
 // RFC 9110/9112 framing; curl manual and recorded black-box cases.
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
@@ -25,6 +26,7 @@ pub error Errors = {
     HugeChunk(str),
     BadEncoding,
     Unfinished,
+    Unreadable(str),
 }
 
 /// Transfer counters and the final status; bodies are never stored here.
@@ -264,13 +266,30 @@ fn write_body(
     done
 }
 
-/// The method word: -X verbatim, else HEAD for -I, else GET. Only the word
-/// changes; -X HEAD still reads a body and -X POST -I still does not.
-pub fn verb(o: options.Options) -> str {
+/// The method word: -X verbatim, else HEAD for -I, PUT for a -T upload, POST
+/// for -d data, else GET. Only the word changes; -X HEAD still reads a body and
+/// -X POST -I still does not.
+pub fn verb(o: options.Options, upload: str) -> str {
     if o.method != "" { return copy o.method }
     if o.head { return "HEAD" }
+    if upload != "" { return "PUT" }
     if body(o) { return "POST" }
     "GET"
+}
+
+/// Whether a body of `size` bytes (-1 unknown) is large enough for Expect.
+fn large(size: int) -> bool { size == -1 || size > 1048576 }
+
+/// Whether a request with a body of `size` bytes (-1 unknown) waits for a 100
+/// reply: a custom Expect field decides when one is given, else its size does.
+fn expects(o: options.Options, size: int) -> bool {
+    for h in o.headers {
+        if h.lower().starts_with("expect:") {
+            let colon = h.find(":") else h.len
+            return h[colon + 1..].trim().lower() == "100-continue"
+        }
+    }
+    large(size)
 }
 
 /// Whether the -d family's data is sent as a request body (not as a -G query).
@@ -278,9 +297,11 @@ pub fn body(o: options.Options) -> bool { o.posting && !o.get }
 
 /// Construct the exact measured HTTP/1 field order, keeping custom order/duplicates.
 /// User-Agent is howl's published identity exception. Never traps.
-pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
-    let method = verb(o)
+/// `size` is the body's length, -1 for a chunked stdin upload, -2 for no body.
+pub fn request(o: options.Options, endpoint: url.Endpoint, upload: str, size: int) -> str {
+    let method = verb(o, upload)
     var host = true, agent = true, accept = true, length = true, kind = true
+    var coding = true, expect = true
     for h in o.headers {
         let key = h.lower()
         if key.starts_with("host:") { host = false }
@@ -288,6 +309,8 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
         if key.starts_with("accept:") { accept = false }
         if key.starts_with("content-length:") { length = false }
         if key.starts_with("content-type:") { kind = false }
+        if key.starts_with("transfer-encoding:") { coding = false }
+        if key.starts_with("expect:") { expect = false }
     }
     var out = "{method} {endpoint.target} HTTP/1.1\r\n"
     if host { out = "{out}Host: {endpoint.authority}\r\n" }
@@ -300,22 +323,104 @@ pub fn request(o: options.Options, endpoint: url.Endpoint) -> str {
     }
     // A body's fields follow the custom ones; a custom field of the same name
     // takes its place, and an empty one removes it.
-    if body(o) {
-        if length { out = "{out}Content-Length: {o.data.len}\r\n" }
-        if kind { out = "{out}Content-Type: application/x-www-form-urlencoded\r\n" }
+    // Only -d data has a default Content-Type; an upload has none.
+    if size == -1 {
+        if coding { out = "{out}Transfer-Encoding: chunked\r\n" }
+    } else if size >= 0 {
+        if length { out = "{out}Content-Length: {size}\r\n" }
+        if upload == "" && kind {
+            out = "{out}Content-Type: application/x-www-form-urlencoded\r\n"
+        }
     }
+    if size >= -1 && expect && large(size) { out = "{out}Expect: 100-continue\r\n" }
     "{out}\r\n"
 }
 
-/// Stream one cleartext GET/HEAD to output, with optional raw header duplication.
+/// The descriptor a -T upload reads: none (-1), stdin (0) or the opened file.
+fn open_source(upload: str) -> int ! Errors {
+    if upload == "" { return -1 }
+    if upload == "-" { return 0 }
+    let fd = fs_open(upload) else |_| { return Unreadable(copy upload) }
+    fd
+}
+
+/// Close a file open_source opened; stdin stays open.
+fn release(fd: int) { if fd > 0 { fs_close(fd) else |_| {} } }
+
+/// Lower-case hexadecimal, as chunk sizes are written.
+fn hexadecimal(n: int) -> str {
+    let digits = "0123456789abcdef"
+    var out = "", v = n
+    loop {
+        out = "{digits[v % 16..v % 16 + 1]}{out}"
+        v = v / 16
+        if v == 0 { return out }
+    }
+    out
+}
+
+/// Whether the server replied within `ms` of the request head.
+fn answered(fd: int, ms: int) -> bool ! Errors {
+    var set = List[int]()
+    (mut set).push(fd)
+    let ready = net.wait(set, ms) else |_| { return io }
+    ready.len > 0
+}
+
+/// Write the body: the -d data at once, or the upload source in 64 KiB pieces,
+/// as chunks ending in a zero-size chunk when its size is unknown (-1).
+fn send_body(
+    fd: int,
+    o: options.Options,
+    source: int,
+    size: int,
+    mut stats: Result,
+) -> () ! Errors {
+    if source < 0 {
+        net_write_bytes(fd, o.data)?
+        stats.uploaded = o.data.len
+        return
+    }
+    var done = false
+    while !done {
+        let piece = fs_read_chunk(source, 65536) else |e| match e {
+            eof => List[byte](),
+            _ => { return io },
+        }
+        if piece.len == 0 {
+            done = true
+        } else {
+            if size == -1 { net_write_bytes(fd, "{hexadecimal(piece.len)}\r\n".bytes())? }
+            net_write_bytes(fd, piece)?
+            if size == -1 { net_write_bytes(fd, "\r\n".bytes())? }
+            stats.uploaded += piece.len
+        }
+    }
+    if size == -1 { net_write_bytes(fd, "0\r\n\r\n".bytes())? }
+}
+
+/// Stream one cleartext request to output, with optional raw header duplication.
 /// Write, Short and BadChunk preserve their distinct observed curl exit classes.
+/// A body that expects a 100 waits for a reply first: none in time sends it, a
+/// 100 sends it, and a final response before it replaces it.
 pub fn transfer(
     o: options.Options,
     endpoint: url.Endpoint,
+    upload: str,
     mut output: Sink,
     mut dump: Sink,
     mut stats: Result,
 ) -> () ! Errors {
+    let source = open_source(upload)?
+    defer release(source)
+    var size = -2
+    if upload == "-" {
+        size = -1
+    } else if upload != "" {
+        size = fs_size(upload) else |_| { return Unreadable(copy upload) }
+    } else if body(o) {
+        size = o.data.len
+    }
     let began = time.monotonic_ns()
     let fd = net_connect("{endpoint.host}:{endpoint.port}") else |e| match e {
         refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
@@ -323,10 +428,11 @@ pub fn transfer(
     }
     stats.connects = 1
     defer net_close(fd) else |_| {}
-    net_write_bytes(fd, request(o, endpoint).bytes())?
-    if body(o) {
-        net_write_bytes(fd, o.data)?
-        stats.uploaded = o.data.len
+    net_write_bytes(fd, request(o, endpoint, upload, size).bytes())?
+    var pending = false
+    if size >= -1 {
+        if expects(o, size) { pending = answered(fd, o.expect_ms)? }
+        if !pending { send_body(fd, o, source, size, mut stats)? }
     }
     var status = 0, length = -1, sized = false, chunks = false, ended = false
     loop {
@@ -375,6 +481,11 @@ pub fn transfer(
             if o.include || o.head { emit(mut output, field)? }
             if dump.fd != -2 { emit(mut dump, field)? }
             if n == 0 { break }
+        }
+        // An interim reply releases a body held back for Expect.
+        if pending && status < 200 && !ended {
+            send_body(fd, o, source, size, mut stats)?
+            pending = false
         }
         if status >= 200 || ended { break }
     }
