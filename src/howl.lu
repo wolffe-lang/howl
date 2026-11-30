@@ -413,7 +413,7 @@ fn run(o: options.Options) -> int {
             let file = output_for(o, address)
             let named = file != "" && file != "-"
             // -C 0 is no resume; an upload cannot be resumed at all.
-            let resuming = o.resume_auto || o.resume_at > 0
+            let resuming = o.resume_given
             if resuming && (upload != "" || http1.body(o)) {
                 diagnostic(o, 43, "HTTP upload cannot be resumed")
                 return 43
