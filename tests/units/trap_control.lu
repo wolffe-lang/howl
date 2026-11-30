@@ -1,0 +1,9 @@
+//! member: false
+
+// The control for tools/check-test: a unit that always traps. Every tier must
+// judge it failed, or that tier judges nothing.
+fn main() {
+    let word = "control".bytes()
+    assert(word.len == 0)
+    print("unreachable: the assertion above traps")
+}
