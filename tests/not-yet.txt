@@ -1,9 +1,8 @@
 Not yet implemented; these are not passing or skipped agreement cases.
-TLS and its trust/profile options; HTTP/2; compression; -T of a directory, -T .
-and -T glob patterns (each refused by name);
+TLS and its trust/profile options; HTTP/2; compression; -T . and -T glob patterns
+(each refused by name);
 https redirect targets and credentials in a redirect target (each refused by
-name); -T - with --retry, -r with -T, and a 206 reply without Content-Range while
-resuming (each refused by name); authentication, cookies, proxies and IPv6;
+name); authentication, cookies, proxies and IPv6;
 URL glob expansion and full option/config grammar; parallel transfers.
 
 Measured against the oracle and not yet matched; no agreement row claims them:
