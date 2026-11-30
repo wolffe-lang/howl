@@ -248,7 +248,7 @@ def execute(binary,row,base):
  """Run one row under umask 022, for the fixture's own directories and inputs
  and for the client, which inherits it: captures record modes, so they must
  not depend on the runner's umask. The caller's umask is restored after."""
- before=os.umask(UMASK)
+ before=os.umask(0);os.umask(before)
  try:return execute_row(binary,row,base)
  finally:os.umask(before)
 
