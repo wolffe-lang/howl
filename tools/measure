@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Bounded generator and wait4 RSS measurement; Linux RSS units are KiB."""
-import json,os,pathlib,socket,subprocess,sys,threading,time
+import json,pathlib,socket,subprocess,sys,threading,time
 root=pathlib.Path(__file__).resolve().parent.parent
 binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/static/howl').resolve()
 size=4*1024**3;block=b'x'*65536
 out=root/'target/memory';out.mkdir(parents=True,exist_ok=True);(out/'home').mkdir(exist_ok=True)
 results=[]
+subprocess.run([str(root/'tools/memory-runner-test')],check=True)
+floor=json.loads((out/'floor.json').read_text())
 for label,path in [('null','/dev/null'),('file',str(out/'download'))]:
  s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('127.0.0.1',18781));s.listen(1);s.settimeout(10);errors=[];sent=[0]
  def serve():
@@ -23,13 +25,14 @@ for label,path in [('null','/dev/null'),('file',str(out/'download'))]:
   finally:s.close()
  t=threading.Thread(target=serve,daemon=True);t.start()
  env={'PATH':'/usr/bin:/bin','HOME':str(out/'home'),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}
- with open(out/(label+'.stdout'),'wb') as stdout,open(out/(label+'.stderr'),'wb') as stderr:
-  start=time.monotonic();p=subprocess.Popen([str(binary),'-q','-sS','-o',path,'http://127.0.0.1:18781/body'],env=env,stdin=subprocess.DEVNULL,stdout=stdout,stderr=stderr)
-  _,status,usage=os.wait4(p.pid,0);p.returncode=os.waitstatus_to_exitcode(status)
+ with open(out/(label+'.stderr'),'wb') as stderr:
+  start=time.monotonic();p=subprocess.run([str(out/'rss-child'),str(binary),'-q','-sS','-o',path,'http://127.0.0.1:18781/body'],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=stderr,check=True)
+  (out/(label+'.launcher.json')).write_bytes(p.stdout)
+  usage=json.loads(p.stdout)
  t.join(130)
- record=dict(target=label,status=p.returncode,bytes=sent[0],peak_rss_bytes=usage.ru_maxrss*1024,user_cpu=usage.ru_utime,system_cpu=usage.ru_stime,wall=time.monotonic()-start)
+ record=dict(target=label,status=usage['status'],bytes=sent[0],peak_rss_bytes=usage['peak_rss_bytes'],floor_rss_bytes=floor['peak_rss_bytes'],launcher_inherited_peak_bytes=usage['launcher_inherited_peak_bytes'],user_cpu=usage['user_cpu'],system_cpu=usage['system_cpu'],wall=time.monotonic()-start)
  results.append(record);print(json.dumps(record,sort_keys=True),flush=True)
- if t.is_alive() or errors or p.returncode or sent[0]!=size or record['peak_rss_bytes']>=32*1024**2:raise SystemExit('FAIL memory-'+label+' '+repr(errors))
+ if t.is_alive() or errors or record['status'] or sent[0]!=size or record['peak_rss_bytes']>=32*1024**2:raise SystemExit('FAIL memory-'+label+' '+repr(errors))
  if label=='file':
   if pathlib.Path(path).stat().st_size!=size:raise SystemExit('FAIL memory-file-size')
   with open(path,'rb') as f:
