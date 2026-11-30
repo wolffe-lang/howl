@@ -62,7 +62,9 @@ tools/oracle --bin target/static/howl
 tools/measure
 ```
 
-Oracle staging runs inside `ci/Containerfile` at `/work`: `tools/fetch-oracle`
+Oracle staging runs inside `ci/Containerfile` at `/work`, whose packages all
+come from one dated Ubuntu snapshot, trusted through a ca-certificates package
+kept in the tree by digest. `tools/fetch-oracle`
 checks the signed archive, signing fingerprint, six exact binary-library
 packages, runtime library digests and final executable digest. Its upstream
 source tree is build input only, never design reference. Stage downloads before

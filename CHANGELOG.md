@@ -7,6 +7,8 @@
 - Match the oracle on malformed framing: bare-LF line endings, opaque reason
   phrases, Content-Length validation and lists, chunk-size limits and
   extensions, chunk terminators and EOF inside headers or chunked bodies.
+- Build the CI image from one dated Ubuntu snapshot so its exact oracle
+  library packages cannot disappear from the live archive.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
   native macOS replay of those captures rather than a system oracle.
