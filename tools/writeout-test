@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Every contracted write-out entry is either compared or explicitly refused."""
+import importlib.util,json,pathlib,subprocess,tempfile
+root=pathlib.Path(__file__).resolve().parent.parent
+spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
+scalar=['http_code','response_code','http_version','method','size_download','size_upload','size_header','num_headers','num_connects','filename_effective','url','scheme','url.scheme','urle.scheme']
+allvars=['http_code','response_code','http_version','method','content_type','filename_effective','url_effective','url','redirect_url','referer','scheme','num_connects','num_headers','num_redirects','num_retries','conn_id','urlnum','xfer_id','size_download','size_upload','size_delivered','size_header','exitcode','errormsg','header_json']+[p+'.'+k for p in ('url','urle') for k in ('scheme','host','port','path','query','fragment','zoneid')]
+entries=[dict(entry=k,format='%{'+k+'}',implemented=k in scalar) for k in allvars]
+entries += [dict(entry=k,format=fmt,implemented=ok) for k,fmt,ok in [('stderr','%{stderr}marker',True),('stdout','%{stdout}marker',True),('percent','100%%',True),('newline','x\\n',True),('carriage-return','x\\r',True),('tab','x\\t',True),('literal','π🙂',True),('onerror','%{onerror}marker',False),('header','%header{content-length}',False),('header-all','%header{x:all:,}',False),('output','%output{stats}marker',False),('output-append','%output{>>stats}marker',False),('format-file','@format',False),('format-stdin','@-',False)]]
+if '--manifest' in __import__('sys').argv:
+ print(json.dumps(entries,indent=2));raise SystemExit(0)
+binary=(root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl');failed=[]
+import hashlib,sys
+identity={'pin':hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest(),'fixture':hashlib.sha256((root/'tests/fixture.py').read_bytes()).hexdigest(),'script':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
+reference=None
+if not oracle.exists():
+ if '--reference' not in sys.argv:raise SystemExit('a pinned write-out reference is required without the Linux oracle')
+ reference=json.loads(pathlib.Path(sys.argv[sys.argv.index('--reference')+1]).read_text())
+ if reference['identity']!=identity:raise SystemExit('write-out reference identity changed')
+captures={}
+(root/'target').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(prefix='writeout-',dir=root/'target') as d:
+ base=pathlib.Path(d)
+ for n,e in enumerate(entries):
+  label=e['entry'].replace('.','-')
+  if not e['implemented']:
+   p=subprocess.run([str(binary),'-q','-sS','-w',e['format'],'http://127.0.0.1:18782/not-contacted'],input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'PATH':'/usr/bin:/bin','HOME':str(base),'SHELL':'/bin/sh','LC_ALL':'C'})
+   good=p.returncode==2 and p.stdout==b'' and b'not yet implemented: --write-out' in p.stderr
+   if not good:failed.append(label);print('FAIL writeout-not-yet-'+label+' '+repr((p.returncode,p.stdout,p.stderr)),flush=True)
+   else:print('PASS writeout-not-yet-'+label,flush=True)
+   continue
+  for mode in ('length','chunked','close','info','empty','truncated'):
+   row=dict(name=f'writeout-{label}-{mode}',mode=mode,body=b'abc',chunk=2,trailers=True,args=['-w',e['format']])
+   values={}
+   for name,exe in [('oracle',oracle),('howl',binary)]:
+    if name=='oracle' and not oracle.exists():continue
+    folder=base/name;folder.mkdir(exist_ok=True);values[name]=f.execute(exe,row,folder)
+   expected=values.get('oracle') if oracle.exists() else reference['cases'][row['name']]
+   captures[row['name']]=expected
+   good=expected==values['howl']
+   if not good:failed.append(label+'-'+mode);print('FAIL writeout-'+label+'-'+mode+' '+repr(values),flush=True)
+   else:print('PASS writeout-'+label+'-'+mode,flush=True)
+if oracle.exists():(root/'target/writeout-reference.json').write_text(json.dumps({'identity':identity,'cases':captures},sort_keys=True)+'\n')
+raise SystemExit(1 if failed else 0)
