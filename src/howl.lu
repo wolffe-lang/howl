@@ -117,11 +117,34 @@ fn resume_offset(o: options.Options, file: str) -> int {
 }
 
 /// The file a URL's body is written to, "" for stdout: the remote name with
-/// -O, else the -o file. Every later rule for naming output (pairing with
-/// several URLs, --output-dir, -J, a glob's #N) belongs here.
+/// -O, else the -o file, under --output-dir (measured: joined with "/" as
+/// given, so an absolute or "../" name stays relative to it; "-" is stdout).
+/// Every later rule for naming output (pairing with several URLs, a glob's #N)
+/// belongs here.
 fn output_for(o: options.Options, address: str) -> str {
-    if o.remote { return url.remote_name(address) }
-    copy o.output
+    let name = if o.remote then url.remote_name(address) else copy o.output
+    if name == "" || name == "-" { return name }
+    http1.join(o.output_dir, name)
+}
+
+/// --create-dirs (measured): every missing directory of `path` before its
+/// last "/", mode 0750 less the umask. Anything already at a name, a file
+/// included, is passed over for the open to report; the first directory that
+/// cannot be made is returned, "" when none.
+fn make_dirs(path: str) -> str {
+    let b = path.bytes()
+    for i in 1..b.len {
+        if b[i] == 47 as byte {
+            let part = path[0..i]
+            var made = true
+            fs_create_dir_mode(part, 0o750) else |e| match e {
+                exists => {},
+                _ => { made = false },
+            }
+            if !made { return copy part }
+        }
+    }
+    ""
 }
 
 /// The retry notice's problem for a failed attempt, "" when it is not
@@ -225,6 +248,7 @@ fn exchange(
             diagnostic(o, 33, "HTTP server does not seem to support byte ranges. Cannot resume.")
             code = 33
         },
+        Unopened => { code = 23 },
         _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
     }
     code
@@ -340,7 +364,9 @@ fn fetch(
             return 1
         }
         // With -J and no name yet, the URL fetched last names the file.
-        if output.header_name && !output.named { output.path = url.remote_name(next) }
+        if output.header_name && !output.named {
+            output.path = http1.join(output.dir, url.remote_name(next))
+        }
         hop = after(o, hop, r.status)
         // With ;auto, each later request names the URL it came from.
         if o.auto_referer { hop.referer = url.without_fragment(current) }
@@ -359,7 +385,7 @@ fn run(o: options.Options) -> int {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
         print(
-            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N -C OFFSET -r RANGE",
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N -C OFFSET -r RANGE --output-dir DIR --create-dirs",
         )
         print("TLS, HTTP/2 and compression are not yet implemented.")
         return 0
@@ -413,6 +439,24 @@ fn run(o: options.Options) -> int {
                 diagnostic(o, 43, "HTTP upload cannot be resumed")
                 return 43
             }
+            // Measured: the directories exist before the transfer, after a refused
+            // connection or a failed reply too; --output-dir does not apply to -D.
+            // One that cannot be made stops the URL before any connection, without a
+            // retry, and leaves %{filename_effective} empty.
+            var unmade = ""
+            if o.create_dirs && named { unmade = make_dirs(file) }
+            if o.create_dirs && unmade == "" && o.dump != "" && o.dump != "-" {
+                unmade = make_dirs(o.dump)
+            }
+            if unmade != "" {
+                if !o.silent || o.show_error {
+                    eprint("{options.program()}: Error creating directory {unmade}")
+                }
+                diagnostic(o, 23, "Failed writing received data to disk/application")
+                if o.writeout != "" { writeout(o.writeout, http1.empty(), address, "") }
+                result = 23
+                continue
+            }
             // A resumed file is appended to; on a retry -C - continues from
             // what it holds, while -C N is cut back to its size before.
             var before = 0
@@ -425,6 +469,9 @@ fn run(o: options.Options) -> int {
             } else {
                 http1.sink(file)
             }
+            output.dir = copy o.output_dir
+            output.body = true
+            output.loud = !o.silent
             defer http1.close_sink(mut output)
             var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
             defer http1.close_sink(mut dump)
