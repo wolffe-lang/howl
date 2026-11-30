@@ -95,6 +95,14 @@ These are not divergences, and remain discoverable here:
   the next option milestone; no integrity guarantee is implied.
 - A trailing-slash remote name uses the last directory or `curl_response`;
   percent escapes are not decoded for `-O` filenames.
+- Retries treat 408, 429, 500, 502, 503, 504, 522 and 524 as transient, as the
+  manual lists. Retries arrive in the next option milestone.
+- An upload of more than 1,048,576 bytes, or of unknown length, sends
+  `Expect: 100-continue`; smaller uploads do not. Uploads arrive later.
+- On a redirect, explicit Authorization and Cookie fields are kept for the same
+  scheme, host and port. They are dropped when the host or the port changes, as
+  measured, and will be dropped on a scheme change too. Redirects arrive in the
+  next option milestone with a row for each case.
 - With three initial fields followed by one chunked trailer, `num_headers`
   reports `1`, the last field block. The manual says “the number of response
   headers in the most recent request (restarted at each redirect).” The wording
