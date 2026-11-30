@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='writeout-',dir=root/'target') as d:
  for n,e in enumerate(entries):
   label=e['entry'].replace('.','-')
   if not e['implemented']:
-   p=subprocess.run([str(binary),'-q','-sS','-w',e['format'],'http://127.0.0.1:18782/not-contacted'],input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'PATH':'/usr/bin:/bin','HOME':str(base),'SHELL':'/bin/sh','LC_ALL':'C'})
+   p=subprocess.run([str(binary),'-q','-sS','-w',e['format'],'http://127.0.0.1:18782/not-contacted'],input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={'PATH':'/usr/bin:/bin','HOME':str(base),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}})
    good=p.returncode==2 and p.stdout==b'' and b'not yet implemented: --write-out' in p.stderr
    if not good:failed.append(label);print('FAIL writeout-not-yet-'+label+' '+repr((p.returncode,p.stdout,p.stderr)),flush=True)
    else:print('PASS writeout-not-yet-'+label,flush=True)
