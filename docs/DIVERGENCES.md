@@ -119,6 +119,9 @@ For the fixed loopback refusal row, the diagnostic remains exactly
 The named `connect-refusal-duration-ms` comparison checks only that numeric field
 structurally (bounded by the row's deadline); every other byte, stdout `000` and
 exit 7 remains exact. `tools/connect-test` holds both programs' refusal classes.
+The same holds for a refusal inside a redirect chain (`-L` to a refused port):
+that row is in `tools/connect-test` with the oracle's bytes pinned, not in the
+redirect family, because loopback load can move `N`.
 No arbitrary stderr, address, status, or body normalization is permitted.
 
 ## User-Agent
