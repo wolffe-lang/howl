@@ -18,6 +18,9 @@
 - Show an empty status field quoted in the malformed-status diagnostic.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Upload a file or chunked stdin with `-T`, appending the file name to a
+  directory URL, and wait for a 100 reply before a body over 1 MiB or of
+  unknown size; refuse `-T` of a directory, `-T .` and `-T` globs as not yet.
 - Post `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
   `--data-urlencode` data, or send it as a query with `-G`; warn when `-d`
   meets `-I`; accept `--no-progress-meter`.
