@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Committed oracle captures must equal a fresh capture from the pinned oracle.
+
+The committed files are the immutable inputs that the macOS leg replays; this
+leaf is their generator in check mode. `--write` regenerates them on Linux.
+"""
+import json,pathlib,shutil,sys
+root=pathlib.Path(__file__).resolve().parent.parent
+if sys.argv[1:] not in ([],['--write']):raise SystemExit('usage: capture-check [--write]')
+write=sys.argv[1:]==['--write']
+pairs=[('oracle',root/'target/reference.json',root/'tests/captures/oracle.json'),('writeout',root/'target/writeout-reference.json',root/'tests/captures/writeout.json')]
+failed=False
+for name,fresh,committed in pairs:
+ if not fresh.is_file():print('FAIL capture-'+name+' no fresh oracle capture',flush=True);failed=True;continue
+ if write:
+  committed.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(fresh,committed);print('WROTE capture-'+name,flush=True);continue
+ if not committed.is_file():print('FAIL capture-'+name+' no committed capture',flush=True);failed=True;continue
+ if fresh.read_bytes()==committed.read_bytes():print('PASS capture-'+name,flush=True);continue
+ failed=True;a=json.loads(fresh.read_text());b=json.loads(committed.read_text())
+ keys=sorted(k for k in set(a)|set(b) if k!='cases' and a.get(k)!=b.get(k))
+ cases=sorted(k for k in set(a.get('cases',{}))|set(b.get('cases',{})) if a.get('cases',{}).get(k)!=b.get('cases',{}).get(k))
+ print('FAIL capture-'+name+' identity='+','.join(keys)+' cases='+','.join(cases[:20])+(' ...' if len(cases)>20 else ''),flush=True)
+raise SystemExit(1 if failed else 0)
