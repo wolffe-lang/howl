@@ -21,14 +21,14 @@ fn hex(n: int) -> str {
     out
 }
 
-fn value(key: str, r: http1.Result, address: str, file: str, verb: str) -> str {
+fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "http_code" || key == "response_code" {
         if r.status < 10 { return "00{r.status}" }
         if r.status < 100 { return "0{r.status}" }
         return "{r.status}"
     }
     if key == "http_version" { return copy r.version }
-    if key == "method" { return copy verb }
+    if key == "method" { return copy r.method }
     if key == "size_download" { return "{r.downloaded}" }
     if key == "size_upload" { return "{r.uploaded}" }
     if key == "num_connects" { return "{r.connects}" }
@@ -36,12 +36,15 @@ fn value(key: str, r: http1.Result, address: str, file: str, verb: str) -> str {
     if key == "size_header" { return "{r.header_bytes}" }
     if key == "filename_effective" { return copy file }
     if key == "url" { return copy address }
+    if key == "url_effective" { return copy r.effective }
+    if key == "redirect_url" { return copy r.redirect }
+    if key == "num_redirects" { return "{r.redirects}" }
     if key == "scheme" || key == "url.scheme" || key == "urle.scheme" { return "http" }
     assert(false, "write-out dispatch must follow option preflight")
     ""
 }
 
-fn writeout(format: str, r: http1.Result, address: str, file: str, verb: str) {
+fn writeout(format: str, r: http1.Result, address: str, file: str) {
     let bytes = format.bytes()
     var at = 0, fd = 1
     while at < bytes.len {
@@ -63,7 +66,7 @@ fn writeout(format: str, r: http1.Result, address: str, file: str, verb: str) {
                     } else if key == "stdout" {
                         fd = 1
                     } else {
-                        fs_write_chunk(fd, value(key, r, address, file, verb).bytes()) else |_| {}
+                        fs_write_chunk(fd, value(key, r, address, file).bytes()) else |_| {}
                     }
                     at = end + 1
                     continue
@@ -101,14 +104,200 @@ fn with_query(address: str, data: List[byte]) -> str {
     "{base}?{query}"
 }
 
+/// One request and its response; a failure's diagnostic is printed here and
+/// its exit status returned, 0 on success.
+fn exchange(
+    o: options.Options,
+    endpoint: url.Endpoint,
+    hop: http1.Hop,
+    mut output: http1.Sink,
+    mut dump: http1.Sink,
+    mut r: http1.Result,
+) -> int {
+    var code = 0
+    http1.transfer(o, endpoint, hop, o.location, mut output, mut dump, mut r) else |e| match e {
+        Refused(ms) => {
+            diagnostic(
+                o,
+                7,
+                "Failed to connect to {endpoint.host}:{endpoint.port} after {ms} ms: Could not connect to server",
+            )
+            code = 7
+        },
+        Rejected(status) => {
+            diagnostic(o, 22, "The requested URL returned error: {status}")
+            code = 22
+        },
+        Short(left) => {
+            diagnostic(o, 18, "end of response with {left} bytes missing")
+            code = 18
+        },
+        Binary(size) => {
+            diagnostic(o, 23, "client returned ERROR on write of {size} bytes")
+            code = 23
+        },
+        Write => { diagnostic(o, 23, "Failed writing body"); code = 23 },
+        closed => { diagnostic(o, 52, "Empty reply from server"); code = 52 },
+        BadStatus(token) => {
+            // An empty field is shown quoted so the diagnostic still names it.
+            let shown = if token == "" then "\"\"" else token
+            diagnostic(o, 1, "Malformed HTTP status code: {shown}")
+            code = 1
+        },
+        BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1 },
+        BadMinor => {
+            diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
+            code = 1
+        },
+        invalid => {
+            diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
+            code = 1
+        },
+        BadLength => { diagnostic(o, 8, "Invalid Content-Length: value"); code = 8 },
+        NoColon => { diagnostic(o, 8, "Header without colon"); code = 8 },
+        BadChunk(c) => {
+            diagnostic(o, 56, "chunk hex-length char not a hex digit: 0x{hex(c)}")
+            code = 56
+        },
+        LongChunk => { diagnostic(o, 56, "chunk hex-length longer than 17"); code = 56 },
+        HugeChunk(digits) => {
+            diagnostic(o, 56, "invalid chunk size: '{digits}'")
+            code = 56
+        },
+        BadEncoding => {
+            diagnostic(o, 56, "Malformed encoding found in chunked-encoding")
+            code = 56
+        },
+        Unfinished => {
+            diagnostic(o, 18, "transfer closed with outstanding read data remaining")
+            code = 18
+        },
+        Unreadable(path) => {
+            let name = options.program()
+            eprint("{name}: cannot open '{path}'")
+            eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
+            diagnostic(o, 26, "Failed to open/read local data from file/application")
+            code = 26
+        },
+        _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
+    }
+    code
+}
+
+/// The request after a followed redirect with this status. A POST's body is
+/// dropped on 301, 302 and 303 unless --post301, --post302 or --post303 keeps
+/// it, and a PUT's on 303; the word becomes GET then unless -X gave one.
+/// Everything else repeats, the upload re-read.
+fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
+    let kept = status == 301 && o.post301 ||
+        status == 302 && o.post302 ||
+        status == 303 && o.post303
+    let posted = hop.body && hop.upload == "" && (status == 301 || status == 302 || status == 303)
+    let put = hop.body && hop.upload != "" && status == 303
+    var next = http1.Hop {
+        word: copy hop.word,
+        upload: copy hop.upload,
+        body: hop.body,
+        origin: hop.origin,
+    }
+    if posted && !kept || put {
+        next.body = false
+        if o.method == "" { next.word = "GET" }
+    }
+    next
+}
+
+/// One attempt at a URL: its request, then each redirect -L follows. A 3xx
+/// with a Location is followed; any response's Location not followed is
+/// reported as %{redirect_url}. Returns the exit status, 0 on success.
+fn fetch(
+    o: options.Options,
+    address: str,
+    upload: str,
+    mut output: http1.Sink,
+    mut dump: http1.Sink,
+    mut r: http1.Result,
+) -> int {
+    var current = url.absolute(address) else copy address
+    r.effective = copy current
+    let start = url.parse(address) else |_| { return 3 }
+    var hop = http1.first(o, upload)
+    r.method = copy hop.word
+    loop {
+        let endpoint = url.parse(current) else |_| {
+            diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
+            return 3
+        }
+        hop.origin = endpoint.host == start.host && endpoint.port == start.port
+        let code = exchange(o, endpoint, hop, mut output, mut dump, mut r)
+        if code != 0 { return code }
+        if r.location == "" { return 0 }
+        if !o.location || r.status < 300 || r.status > 399 {
+            r.redirect = url.resolve(current, r.location) else ""
+            return 0
+        }
+        if r.locations > 1 {
+            diagnostic(o, 8, "Multiple Location headers")
+            return 8
+        }
+        if o.max_redirs >= 0 && r.redirects >= o.max_redirs {
+            r.redirect = url.resolve(current, r.location) else ""
+            diagnostic(o, 47, "Maximum ({o.max_redirs}) redirects followed")
+            return 47
+        }
+        r.redirects += 1
+        let unparsed = "The redirect target URL could not be parsed"
+        let next = url.resolve(current, r.location) else |e| match e {
+            BadIpv6 => {
+                diagnostic(o, 3, "{unparsed}: Bad IPv6 address")
+                return 3
+            },
+            BadPort => {
+                diagnostic(
+                    o,
+                    3,
+                    "{unparsed}: Port number was not a decimal number between 0 and 65535",
+                )
+                return 3
+            },
+            Unsupported => {
+                diagnostic(o, 1, "{unparsed}: Unsupported URL scheme")
+                return 1
+            },
+            Credentials => {
+                eprint("{options.program()}: not yet implemented: credentials in a redirect target")
+                return 2
+            },
+        }
+        r.effective = copy next
+        if next.starts_with("ftp:") {
+            diagnostic(o, 1, "Protocol \"ftp\" is disabled (in redirect)")
+            return 1
+        }
+        // howl has no TLS yet; the oracle would attempt the handshake.
+        if next.starts_with("https:") {
+            diagnostic(o, 1, "Protocol \"https\" not supported (in redirect)")
+            return 1
+        }
+        hop = after(o, hop, r.status)
+        // stdin was read once and cannot be sent again.
+        if hop.body && hop.upload == "-" {
+            diagnostic(o, 65, "seek callback returned error 2")
+            return 65
+        }
+        current = next
+    }
+    0
+}
+
 fn run(o: options.Options) -> int {
     if o.action == "help" {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
         print(
-            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE",
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L",
         )
-        print("TLS, HTTP/2, redirects and compression are not yet implemented.")
+        print("TLS, HTTP/2 and compression are not yet implemented.")
         return 0
     }
     if o.action == "version" {
@@ -148,7 +337,7 @@ fn run(o: options.Options) -> int {
                 }
             }
             if upload != "" { address = url.upload_url(address, upload) }
-            let endpoint = url.parse(address) else |_| {
+            url.parse(address) else |_| {
                 diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
                 return 3
             }
@@ -157,75 +346,9 @@ fn run(o: options.Options) -> int {
             defer http1.close_sink(mut output)
             var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
             defer http1.close_sink(mut dump)
-            var code = 0
             var r = http1.empty()
-            http1.transfer(o, endpoint, upload, mut output, mut dump, mut r) else |e| match e {
-                Refused(ms) => {
-                    diagnostic(
-                        o,
-                        7,
-                        "Failed to connect to {endpoint.host}:{endpoint.port} after {ms} ms: Could not connect to server",
-                    )
-                    code = 7
-                },
-                Rejected(status) => {
-                    diagnostic(o, 22, "The requested URL returned error: {status}")
-                    code = 22
-                },
-                Short(left) => {
-                    diagnostic(o, 18, "end of response with {left} bytes missing")
-                    code = 18
-                },
-                Binary(size) => {
-                    diagnostic(o, 23, "client returned ERROR on write of {size} bytes")
-                    code = 23
-                },
-                Write => { diagnostic(o, 23, "Failed writing body"); code = 23 },
-                closed => { diagnostic(o, 52, "Empty reply from server"); code = 52 },
-                BadStatus(token) => {
-                    // An empty field is shown quoted so the diagnostic still names it.
-                    let shown = if token == "" then "\"\"" else token
-                    diagnostic(o, 1, "Malformed HTTP status code: {shown}")
-                    code = 1
-                },
-                BadMajor => { diagnostic(o, 1, "Unsupported HTTP version in response"); code = 1 },
-                BadMinor => {
-                    diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
-                    code = 1
-                },
-                invalid => {
-                    diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
-                    code = 1
-                },
-                BadLength => { diagnostic(o, 8, "Invalid Content-Length: value"); code = 8 },
-                NoColon => { diagnostic(o, 8, "Header without colon"); code = 8 },
-                BadChunk(c) => {
-                    diagnostic(o, 56, "chunk hex-length char not a hex digit: 0x{hex(c)}")
-                    code = 56
-                },
-                LongChunk => { diagnostic(o, 56, "chunk hex-length longer than 17"); code = 56 },
-                HugeChunk(digits) => {
-                    diagnostic(o, 56, "invalid chunk size: '{digits}'")
-                    code = 56
-                },
-                BadEncoding => {
-                    diagnostic(o, 56, "Malformed encoding found in chunked-encoding")
-                    code = 56
-                },
-                Unfinished => {
-                    diagnostic(o, 18, "transfer closed with outstanding read data remaining")
-                    code = 18
-                },
-                Unreadable(path) => {
-                    let name = options.program()
-                    eprint("{name}: cannot open '{path}'")
-                    eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
-                    diagnostic(o, 26, "Failed to open/read local data from file/application")
-                    code = 26
-                },
-                _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
-            }
-            if o.writeout != "" { writeout(o.writeout, r, address, file, http1.verb(o, upload)) }
+            let code = fetch(o, address, upload, mut output, mut dump, mut r)
+            if o.writeout != "" { writeout(o.writeout, r, address, file) }
             result = code
         }
     }
