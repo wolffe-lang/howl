@@ -59,6 +59,11 @@ def howl_scripted(name,row,want,**kw):scripted_row(name,binary,row,want,**kw)
 CANNOT=b'curl: (33) HTTP server does not seem to support byte ranges. Cannot resume.\n';GET=[(b'GET /x HTTP/1.1',b'')]
 BAD=b'HTTP/1.1 503 Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad';GOOD=b'HTTP/1.1 200 Test\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngood'
 STDIN_RETRY=dict(name='retry-stdin',args=['--retry','1','-T','-'],urls=['{A}/x'],stdin=b'xyz',script=[BAD,GOOD])
+# A retried -J whose first reply failed: the oracle refuses the retry's name and leaves
+# the URL-named file empty; howl saves the retry's reply under the name it gave.
+J_RETRY=dict(name='remote-header-name-retry',args=['-OJ','--retry','1','--retry-delay','0.001'],urls=['{A}/x'],script=[
+ b'HTTP/1.1 503 Test\r\nContent-Disposition: attachment; filename="first.txt"\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbad',
+ b'HTTP/1.1 200 Test\r\nContent-Disposition: attachment; filename="second.txt"\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngood'])
 NOCR=lambda body:b'HTTP/1.1 206 Test\r\nContent-Length: %d\r\nConnection: close\r\n\r\n'%len(body)+body
 RESUME_FILE=dict(name='resume-206-no-range',args=['-C','-','-o','f'],urls=['{A}/x'],inputs={'f':b'abc'},script=[NOCR(b'def')])
 RESUME_STDOUT=dict(name='resume-206-no-range-stdout',args=['-C','2'],urls=['{A}/x'],script=[NOCR(b'cdef')])
@@ -69,6 +74,7 @@ if (sys.platform.startswith('linux') and oracle.exists()):
  if pathlib.Path('/dev/full').exists():check('oracle-full-disk-double-prefix',oracle,'curl','length',['-o','/dev/full'],23,b'curl: curl: (23) Failed writing body\n')
  # Pinned only until stdin on a retry is decided: the oracle sends it again, empty.
  oracle_scripted('oracle-retry-stdin-upload',STDIN_RETRY,(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'3\r\nxyz\r\n0\r\n\r\n'),(b'PUT /x HTTP/1.1',b'0\r\n\r\n')]))
+ oracle_scripted('oracle-remote-header-name-retry',J_RETRY,(23,b'',b'curl: (23) client returned ERROR on write of 56 bytes\n',[(b'GET /x HTTP/1.1',b'')]*2,{'x':b'','second.txt':None}),files=['x','second.txt'])
  # Pinned only until -T of a directory is decided; howl refuses it as not yet.
  check('oracle-upload-directory',oracle,'curl','length',['-T','adir'],0,b'',stdout=b'a\0b\xffc',request=b'PUT /policy HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n')
 if (sys.platform.startswith('linux') and oracle.exists()):
@@ -107,4 +113,5 @@ refuse('range-upload-refused',['-r','0-1','-T','up'],b'howl: ranged uploads are 
 howl_scripted('retry-stdin-upload',dict(STDIN_RETRY,args=['--retry','1','--retry-delay','0.001','-T','-'],prefix=['-q','--no-progress-meter','--http1.1']),(65,b'bad',b'curl: (65) seek callback returned error 2\n',[(b'PUT /x HTTP/1.1',b'3\r\nxyz\r\n0\r\n\r\n')]))
 howl_scripted('retry-put-file-resends',dict(name='retry-put-file',args=['--retry','1','--retry-delay','0.001','-T','up'],urls=['{A}/x'],inputs={'up':b'xyz'},script=[BAD,GOOD]),(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'xyz'),(b'PUT /x HTTP/1.1',b'xyz')]))
 refuse('upload-directory',['-T','adir'],b"howl: cannot open 'adir'\nhowl: try 'howl --help' or 'howl --manual' for more information\nhowl: (26) Failed to open/read local data from file/application\n",code=26)
+howl_scripted('remote-header-name-retry',J_RETRY,(0,b'',b'',[(b'GET /x HTTP/1.1',b'')]*2,{'x':None,'second.txt':b'good'}),files=['x','second.txt'])
 raise SystemExit(1 if failed else 0)
