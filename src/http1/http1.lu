@@ -19,6 +19,12 @@ pub error Errors = {
     BadStatus(str),
     BadMajor,
     BadMinor,
+    BadLength,
+    NoColon,
+    LongChunk,
+    HugeChunk(str),
+    BadEncoding,
+    Unfinished,
 }
 
 /// Transfer counters and the final status; bodies are never stored here.
@@ -78,6 +84,58 @@ fn line(fd: int) -> List[byte] ! Errors {
     }
 }
 
+/// The length of a received line without its LF and an optional CR before it.
+fn content_len(line: List[byte]) -> int {
+    var n = line.len
+    if n > 0 && line[n - 1] == 10 as byte { n -= 1 }
+    if n > 0 && line[n - 1] == 13 as byte { n -= 1 }
+    n
+}
+
+/// A case-insensitive ASCII field-name prefix test on raw header bytes.
+fn named(field: List[byte], name: str) -> bool {
+    let want = name.bytes()
+    if field.len < want.len { return false }
+    for i in 0..want.len {
+        var c = field[i] as int
+        if c >= 65 && c <= 90 { c += 32 }
+        if c != want[i] as int { return false }
+    }
+    true
+}
+
+fn blank(b: byte) -> bool { b == 32 as byte || b == 9 as byte }
+
+/// RFC 9110 section 8.6 value, including its list form. Measured: members are
+/// trimmed of SP/HTAB and must be equal; an overflowing member is an unknown
+/// length (-1); anything else is an invalid value.
+fn content_length(field: List[byte], from: int, n: int) -> int ! Errors {
+    var value = -2, at = from
+    loop {
+        while at < n && blank(field[at]) { at += 1 }
+        var member = 0, digits = 0, big = false
+        while at < n && field[at] >= 48 as byte && field[at] <= 57 as byte {
+            let d = field[at] as int - 48
+            if big || member > (9223372036854775807 - d) / 10 {
+                big = true
+            } else {
+                member = member * 10 + d
+            }
+            digits += 1
+            at += 1
+        }
+        while at < n && blank(field[at]) { at += 1 }
+        if digits == 0 { return BadLength }
+        if big { member = -1 }
+        if value != -2 && value != member { return BadLength }
+        value = member
+        if at == n { return value }
+        if field[at] != 44 as byte { return BadLength }
+        at += 1
+    }
+    value
+}
+
 fn emit(mut out: Sink, bytes: List[byte]) -> () ! Errors {
     open_sink(mut out)?
     fs_write_chunk(out.fd, bytes) else |_| { return Write }
@@ -94,10 +152,12 @@ fn decimal(s: str) -> int ! Errors {
     n
 }
 
+/// A chunk-size line: hex digits first, then anything (extensions, whitespace)
+/// up to the line end is ignored. Measured limits: at most 17 digits, and the
+/// value must fit a signed 64-bit size.
 fn chunk_length(bytes: List[byte]) -> int ! Errors {
-    var n = 0, digits = 0
+    var n = 0, digits = 0, big = false
     for b in bytes {
-        if b == 59 as byte || b == 13 as byte || b == 10 as byte { break }
         let c = b as int
         var d = -1
         if c >= 48 && c <= 57 {
@@ -107,13 +167,60 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
         } else if c >= 97 && c <= 102 {
             d = c - 87
         }
-        if d < 0 { return BadChunk(c) }
-        if n > (9223372036854775807 - d) / 16 { return invalid }
-        n = n * 16 + d
+        if d < 0 {
+            if digits == 0 { return BadChunk(c) }
+            break
+        }
         digits += 1
+        if digits > 17 { return LongChunk }
+        if big || n > (9223372036854775807 - d) / 16 { big = true } else { n = n * 16 + d }
     }
-    if digits == 0 { return invalid }
+    if big { return HugeChunk(str_from_utf8(bytes[0..digits]) else "") }
     n
+}
+
+/// Read one framing line inside a chunked body; EOF there is an unfinished transfer.
+fn chunk_line(fd: int) -> List[byte] ! Errors {
+    line(fd) else |e| match e {
+        closed => { return Unfinished },
+        timeout => { return timeout },
+        invalid => { return invalid },
+        _ => { return io },
+    }
+}
+
+/// Read one byte inside a chunked body; EOF there is an unfinished transfer.
+fn chunk_octet(fd: int) -> byte ! Errors {
+    octet(fd) else |e| match e {
+        closed => { return Unfinished },
+        timeout => { return timeout },
+        _ => { return io },
+    }
+}
+
+/// The status line's version and code; the reason phrase stays opaque bytes.
+fn status_code(first: List[byte], mut stats: Result) -> int ! Errors {
+    let n = content_len(first)
+    var sp = 0
+    while sp < n && first[sp] != 32 as byte { sp += 1 }
+    let version = str_from_utf8(first[0..sp]) else ""
+    if !version.starts_with("HTTP/1.") { return BadMajor }
+    if version != "HTTP/1.0" && version != "HTTP/1.1" { return BadMinor }
+    if sp >= n { return BadStatus("") }
+    var end = sp + 1
+    while end < n && first[end] != 32 as byte { end += 1 }
+    let token = str_from_utf8(first[sp + 1..end]) else ""
+    var status = 0
+    // Keep the measured accepted four-digit spelling until it is ruled.
+    if token == "2000" {
+        status = 200
+    } else {
+        if token.len != 3 { return BadStatus(copy token) }
+        status = decimal(token) else |_| { return BadStatus(copy token) }
+        if status < 100 { return BadStatus(copy token) }
+    }
+    stats.version = copy version[5..]
+    status
 }
 
 fn write_body(
@@ -192,73 +299,103 @@ pub fn transfer(
     stats.connects = 1
     defer net_close(fd) else |_| {}
     net_write_bytes(fd, request(o, endpoint).bytes())?
-    var total_headers = 0, status = 0, length = -1, chunks = false, count = 0
+    var status = 0, length = -1, sized = false, chunks = false, ended = false
     loop {
         let first = line(fd)?
-        var block = copy first
-        let text = str_from_utf8(first) else |_| { return invalid }
-        let words = text.trim().split(" ")
-        if words.len == 0 || !words[0].starts_with("HTTP/1.") { return BadMajor }
-        if words[0] != "HTTP/1.0" && words[0] != "HTTP/1.1" { return BadMinor }
-        if words.len < 2 { return BadStatus("") }
-        let token = words[1]
-        // Keep the measured accepted four-digit spelling until it is ruled.
-        if token == "2000" {
-            status = 200
-        } else {
-            if token.len != 3 { return BadStatus(copy token) }
-            status = decimal(token) else |_| { return BadStatus(copy token) }
-            if status < 100 { return BadStatus(copy token) }
-        }
+        status = status_code(first, mut stats)?
         stats.status = status
-        stats.version = copy words[0][5..]
-        count = 0
+        // Each line is written as it is accepted: an error leaves earlier lines out.
+        stats.header_bytes += first.len
+        if o.include || o.head { emit(mut output, first)? }
+        if dump.fd != -2 { emit(mut dump, first)? }
+        var count = 0, block = first.len
+        stats.header_count = 0
         length = -1
+        sized = false
         chunks = false
         loop {
-            let field = line(fd)?
-            for b in field { (mut block).push(b) }
-            if field.len == 2 && field[0] == 13 as byte { break }
-            count += 1
-            let decoded = str_from_utf8(field) else ""
-            let lower = decoded.lower()
-            if lower.starts_with("content-length:") { length = decimal(decoded[15..].trim())? }
-            if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
-                chunks = true
+            let field = line(fd) else |e| match e {
+                closed => { ended = true; List[byte]() },
+                timeout => { return timeout },
+                invalid => { return invalid },
+                _ => { return io },
             }
-            if block.len > 262144 { return invalid }
+            // Measured: EOF inside the field block ends the response without a body.
+            if ended { break }
+            let n = content_len(field)
+            if n > 0 && !blank(field[0]) {
+                var colon = false
+                for i in 0..n { if field[i] == 58 as byte { colon = true; break } }
+                if !colon { return NoColon }
+                if named(field, "content-length:") {
+                    let value = content_length(field, 15, n)?
+                    if sized && value != length { return BadLength }
+                    length = value
+                    sized = true
+                }
+                if named(field, "transfer-encoding:") {
+                    let lower = (str_from_utf8(field[0..n]) else "").lower()
+                    if lower.contains("chunked") { chunks = true }
+                }
+                count += 1
+                stats.header_count = count
+            }
+            block += field.len
+            if block > 262144 { return invalid }
+            stats.header_bytes += field.len
+            if o.include || o.head { emit(mut output, field)? }
+            if dump.fd != -2 { emit(mut dump, field)? }
+            if n == 0 { break }
         }
-        total_headers += block.len
-        stats.header_bytes = total_headers
-        stats.header_count = count
-        if o.include || o.head { emit(mut output, block)? }
-        if dump.fd != -2 { emit(mut dump, block)? }
-        if status >= 200 { break }
+        if status >= 200 || ended { break }
     }
     if o.fail && status >= 400 { return Rejected(status) }
     open_sink(mut output)?
     var downloaded = 0
     let protect = output.fd == 1 && output.path == "" && (os_isatty(1) else false)
-    if !o.head && status != 204 && status != 304 {
+    if !o.head && status != 204 && status != 304 && !ended {
         if chunks {
             loop {
-                let size = chunk_length(line(fd)?)?
+                let size = chunk_length(chunk_line(fd)?)?
                 if size == 0 {
                     var trailer_count = 0
                     loop {
-                        let trailer = line(fd)?
-                        if trailer.len == 2 && trailer[0] == 13 as byte { break }
+                        let trailer = chunk_line(fd)?
+                        let n = content_len(trailer)
+                        if n == 0 { break }
                         trailer_count += 1
                         stats.header_count = trailer_count
                         stats.header_bytes += trailer.len
-                        if o.include { emit(mut output, trailer)? }
-                        if dump.fd != -2 { emit(mut dump, trailer)? }
+                        // Measured: trailers are presented with CRLF whatever their ending.
+                        var shown = List[byte]()
+                        for i in 0..n { (mut shown).push(trailer[i]) }
+                        (mut shown).push(13 as byte)
+                        (mut shown).push(10 as byte)
+                        if o.include { emit(mut output, shown)? }
+                        if dump.fd != -2 { emit(mut dump, shown)? }
                     }
                     break
                 }
-                downloaded += write_body(fd, mut output, size, protect, mut stats)?
-                let cr = octet(fd)?, lf = octet(fd)?
-                if cr != 13 as byte || lf != 10 as byte { return invalid }
+                downloaded += write_body(
+                    fd,
+                    mut output,
+                    size,
+                    protect,
+                    mut stats,
+                ) else |e| match e {
+                    Short(_) => { return Unfinished },
+                    Binary(n) => { return Binary(n) },
+                    Write => { return Write },
+                    timeout => { return timeout },
+                    _ => { return io },
+                }
+                let end = chunk_octet(fd)?
+                if end == 13 as byte {
+                    let lf = chunk_octet(fd)?
+                    if lf != 10 as byte { return BadEncoding }
+                } else if end != 10 as byte {
+                    return BadEncoding
+                }
             }
         } else {
             downloaded = write_body(fd, mut output, length, protect, mut stats)?
