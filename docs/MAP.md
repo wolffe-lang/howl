@@ -24,7 +24,9 @@
 - `tools/policy-test`, `tools/parser-test`: separate exact oracle/policy outputs
   for published differences; they do not weaken ordinary byte comparisons.
 - `tools/fixture-test`: script construction and stale-capture rejection.
-- `tools/check-test`: checked, native and interpreter unit execution.
+- `tools/check-test`: checked, native and interpreter unit execution. A checked
+  run is judged by its verdict, since it exits 0 even when the program traps;
+  `tests/units/trap_control.lu` traps on purpose and must fail in every tier.
 - `tools/mkhowl`, `tools/measure`: deterministic static builds and streaming RSS;
   `tests/rss-child.c` is only a small measurement launcher, not application code.
   The control row records the post-exec fork's floor separately from the
