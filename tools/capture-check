@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Committed oracle captures must equal a fresh capture from the pinned oracle.
 
-The committed files are the immutable inputs that the macOS leg replays; this
-leaf is their generator in check mode. `--write` regenerates them on Linux.
+The committed files are the immutable inputs that the macOS leg replays: one
+`tests/captures/<family>.json` per case family, and `writeout.json`. This leaf
+is their generator in check mode. `--write` regenerates them on Linux.
 """
-import json,pathlib,shutil,sys
+import importlib.util,json,pathlib,shutil,sys
 root=pathlib.Path(__file__).resolve().parent.parent
 if sys.argv[1:] not in ([],['--write']):raise SystemExit('usage: capture-check [--write]')
 write=sys.argv[1:]==['--write']
-pairs=[('oracle',root/'target/reference.json',root/'tests/captures/oracle.json'),('writeout',root/'target/writeout-reference.json',root/'tests/captures/writeout.json')]
+spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
+committed_dir=root/'tests/captures'
+pairs=[(family,root/'target/captures'/(family+'.json'),committed_dir/(family+'.json')) for family in f.families()]
+pairs.append(('writeout',root/'target/writeout-reference.json',committed_dir/'writeout.json'))
 failed=False
 for name,fresh,committed in pairs:
  if not fresh.is_file():print('FAIL capture-'+name+' no fresh oracle capture',flush=True);failed=True;continue
@@ -20,4 +24,8 @@ for name,fresh,committed in pairs:
  keys=sorted(k for k in set(a)|set(b) if k!='cases' and a.get(k)!=b.get(k))
  cases=sorted(k for k in set(a.get('cases',{}))|set(b.get('cases',{})) if a.get('cases',{}).get(k)!=b.get('cases',{}).get(k))
  print('FAIL capture-'+name+' identity='+','.join(keys)+' cases='+','.join(cases[:20])+(' ...' if len(cases)>20 else ''),flush=True)
+known={committed.name for _,_,committed in pairs}
+for stray in sorted(p.name for p in committed_dir.glob('*.json') if p.name not in known):
+ if write:(committed_dir/stray).unlink();print('REMOVED capture '+stray,flush=True)
+ else:print('FAIL capture-stray '+stray+' belongs to no case family',flush=True);failed=True
 raise SystemExit(1 if failed else 0)
