@@ -44,6 +44,10 @@ pub struct Options {
     post301: bool,
     post302: bool,
     post303: bool,
+    /// -e: the Referer for the first request; empty sends none.
+    referer: str,
+    /// -e ending in ";auto": each request after a redirect names the last URL.
+    auto_referer: bool,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -56,7 +60,7 @@ pub fn program() -> str {
 
 fn writeout_supported(key: str) -> bool {
     match key {
-        "http_code" | "response_code" | "http_version" | "method" | "size_download" | "size_upload" | "size_header" | "num_headers" | "num_connects" | "filename_effective" | "url" | "scheme" | "url.scheme" | "urle.scheme" | "stderr" | "stdout" | "url_effective" | "redirect_url" | "num_redirects" =>
+        "http_code" | "response_code" | "http_version" | "method" | "size_download" | "size_upload" | "size_header" | "num_headers" | "num_connects" | "filename_effective" | "url" | "scheme" | "url.scheme" | "urle.scheme" | "stderr" | "stdout" | "url_effective" | "redirect_url" | "num_redirects" | "referer" =>
             true,
         _ => false,
     }
@@ -125,6 +129,8 @@ pub fn parse(args: List[str]) -> Options {
         post301: false,
         post302: false,
         post303: false,
+        referer: "",
+        auto_referer: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -197,6 +203,7 @@ pub fn parse(args: List[str]) -> Options {
                 "--get" => "G",
                 "--upload-file" => "T",
                 "--location" => "L",
+                "--referer" => "e",
                 _ => { o.problem = "not yet implemented: {arg}"; return o },
             }
         }
@@ -231,7 +238,8 @@ pub fn parse(args: List[str]) -> Options {
                 k == "D" ||
                 k == "X" ||
                 k == "d" ||
-                k == "T" {
+                k == "T" ||
+                k == "e" {
                 var value = ""
                 if at < keys.len {
                     value = copy keys[at..]
@@ -266,6 +274,10 @@ pub fn parse(args: List[str]) -> Options {
                 } else if k == "T" {
                     upload(value, mut o)
                     if o.problem != "" { return o }
+                } else if k == "e" {
+                    // Only a final ";auto" is the flag; the rest is sent as given.
+                    o.auto_referer = value.ends_with(";auto")
+                    o.referer = if o.auto_referer then copy value[0..value.len - 5] else copy value
                 } else {
                     o.dump = copy value
                 }
