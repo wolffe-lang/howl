@@ -1,85 +1,42 @@
 #!/usr/bin/env python3
-"""Loopback-only scripted HTTP/1 fixture and immutable byte captures."""
-import hashlib,json,os,pathlib,socket,subprocess,tempfile,threading
+"""Loopback-only scripted HTTP/1 fixture and immutable byte captures.
+
+Rows live in case families, `tests/cases/<family>.py`, each with `cases()`.
+A row without a `script` is served by `Fixture`: one connection, one request,
+one literal reply built by `response()`. A row with a `script` is served by
+`Server`: listeners on 127.0.0.1:18780 and :18781 share one ordered list of
+steps, one per request in arrival order, and every request is recorded raw
+with its listener and connection. Each family has its own capture, whose
+identity is this file's digest, the family file's digest and the oracle pin.
+"""
+import hashlib,importlib.util,json,os,pathlib,socket,struct,subprocess,tempfile,threading,time
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 PORT=18780
+CASES=ROOT/'tests/cases'
+PREFIX=['-q','-sS','--http1.1']
+# URL spellings for scripted rows. `localhost` is another host for redirect
+# origin rules; it reaches the same 127.0.0.1 listener (::1 is refused at once).
+ORIGINS={'{A}':'http://127.0.0.1:18780','{B}':'http://127.0.0.1:18781','{L}':'http://localhost:18780','{R}':'http://127.0.0.1:18782'}
+LISTEN={'A':('127.0.0.1',18780),'B':('127.0.0.1',18781)}
+PROXIES=['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
 
-def cases():
+def digest(p):return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+
+def families():
+ """Family name -> module, in sorted order; `first_light.py` is `first-light`."""
+ out={}
+ for p in sorted(CASES.glob('*.py')):
+  spec=importlib.util.spec_from_file_location('howl_cases_'+p.stem,p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+  out[p.stem.replace('_','-')]=m
+ return out
+
+def family_path(name):return CASES/(name.replace('-','_')+'.py')
+
+def cases(family=None):
  rows=[]
- for n in range(52):
-  body=bytes((i*31+n)%256 for i in range(n*7))
-  rows.append(dict(name=f'length-{n:02d}',body=body,mode='length',args=['-o','body'] if n%3==0 else []))
- for n in range(60):
-  body=bytes((i*17+n)%256 for i in range(n*5))
-  rows.append(dict(name=f'chunks-{n:02d}',body=body,mode='chunked',chunk=n%11+1,args=['-i'] if n%4==0 else [],trailers=n%3==0))
- for n in range(36):rows.append(dict(name=f'close-{n:02d}',body=(f'close {n}\n').encode()*n,mode='close',args=['-o','body'] if n%2 else []))
- for n in range(32):rows.append(dict(name=f'head-{n:02d}',body=b'not sent',mode='length',args=['-I']+(['-o','head'] if n%2 else []),status=200+n%4))
- for n in range(24):rows.append(dict(name=f'fail-{n:02d}',body=f'error {n}'.encode(),mode='length',status=400+n,args=['-f']+(['-i'] if n%2 else [])))
- for n in range(24):rows.append(dict(name=f'headers-{n:02d}',body=b'OK',mode='length',args=['-H',f'X-First: {n}','-H','Accept: custom','-H','X-Last: z','-A',f'fixture/{n}']))
- for n in range(20):rows.append(dict(name=f'remote-name-{n:02d}',body=b'file',mode='length',path=['/file.txt?q=2','/dir/','/a%20b%2Fc','/'][n%4],args=['-O']))
- for n in range(20):rows.append(dict(name=f'writeout-{n:02d}',body=b'body',mode='length',args=['-o','body','-w',['%{http_code}\n','%{size_download} %{size_upload}\n','%{method} %{http_version}\n','%{filename_effective}\n','%{num_headers} %{num_connects}\n'][n%5]]))
- rows += [dict(name='fail-output-preserve',mode='length',status=404,body=b'error',args=['-f','-o','body'],inputs={'body':b'previous'}),dict(name='empty-output-preserve',mode='empty',body=b'',args=['-o','body'],inputs={'body':b'previous'}),dict(name='fail-output-absent',mode='length',status=404,body=b'error',args=['-f','-o','body']),dict(name='empty-output-absent',mode='empty',body=b'',args=['-o','body']),dict(name='zero-output-truncate',mode='length',body=b'',args=['-o','body'],inputs={'body':b'previous'})]
- rows += [dict(name='empty-reply',mode='empty',body=b'',args=[]),dict(name='truncated',mode='truncated',body=b'abc',args=[]),dict(name='informational',mode='info',body=b'OK',args=['-i'])]
- for name,raw in FRAMING.items():
-  rows.append(dict(name='framing-'+name,mode='raw',raw=raw,body=b'',args=[]))
-  if name!='header-folded':rows.append(dict(name='framing-'+name+'-i',mode='raw',raw=raw,body=b'',args=['-i','-w','%{response_code} %{size_download} %{num_headers}']))
+ for name,m in families().items():
+  if family is None or name==family:rows+=[dict(r,family=name) for r in m.cases()]
  return rows
-
-# Literal responses, never repaired by the fixture. Folded headers have only a
-# body/exit row: their unfolded -i presentation is listed in tests/not-yet.txt.
-_OK=b'HTTP/1.1 200 OK\r\n';_TE=_OK+b'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n'
-FRAMING={
- 'length-letters':_OK+b'Content-Length: abc\r\nConnection: close\r\n\r\nOK',
- 'length-negative':_OK+b'Content-Length: -1\r\nConnection: close\r\n\r\nOK',
- 'length-plus':_OK+b'Content-Length: +2\r\nConnection: close\r\n\r\nOK',
- 'length-empty':_OK+b'Content-Length: \r\nConnection: close\r\n\r\nOK',
- 'length-trailing-space':_OK+b'Content-Length: 2 \r\nConnection: close\r\n\r\nOK',
- 'length-list':_OK+b'Content-Length: 2, 2\r\nConnection: close\r\n\r\nOK',
- 'length-leading-zero':_OK+b'Content-Length: 02\r\nConnection: close\r\n\r\nOK',
- 'length-tab':_OK+b'Content-Length:\t2\t\r\nConnection: close\r\n\r\nOK',
- 'length-huge':_OK+b'Content-Length: 99999999999999999999\r\nConnection: close\r\n\r\nOK',
- 'length-max':_OK+b'Content-Length: 9223372036854775807\r\nConnection: close\r\n\r\nOK',
- 'length-duplicate-same':_OK+b'Content-Length: 2\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'length-duplicate-differ':_OK+b'Content-Length: 2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nOK',
- 'length-second-bad':_OK+b'X-A: 1\r\nContent-Length: x\r\nConnection: close\r\n\r\nOK',
- 'header-no-colon':_OK+b'Garbage\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'header-latin1':_OK+b'X-Name: Caf\xe9\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'header-folded':_OK+b'X-A: 1\r\n continued\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'te-and-length':_OK+b'Transfer-Encoding: chunked\r\nContent-Length: 50\r\nConnection: close\r\n\r\n2\r\nOK\r\n0\r\n\r\n',
- 'te-uppercase':_OK+b'TRANSFER-ENCODING: CHUNKED\r\nConnection: close\r\n\r\n2\r\nOK\r\n0\r\n\r\n',
- 'chunk-no-digits':_TE+b';ext\r\nOK\r\n0\r\n\r\n',
- 'chunk-empty-line':_TE+b'\r\nOK\r\n0\r\n\r\n',
- 'chunk-letters':_TE+b'zz\r\nOK\r\n0\r\n\r\n',
- 'chunk-leading-space':_TE+b' 2\r\nOK\r\n0\r\n\r\n',
- 'chunk-upper-hex':_TE+b'A\r\n0123456789\r\n0\r\n\r\n',
- 'chunk-space-before-ext':_TE+b'2 ;x\r\nOK\r\n0\r\n\r\n',
- 'chunk-trailing-space':_TE+b'2 \r\nOK\r\n0\r\n\r\n',
- 'chunk-tab-ext':_TE+b'2\t;x\r\nOK\r\n0\r\n\r\n',
- 'chunk-space-garbage':_TE+b'2 x\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex16-two':_TE+b'0000000000000002\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex17-two':_TE+b'00000000000000002\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex18-two':_TE+b'000000000000000002\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex18-f':_TE+b'FFFFFFFFFFFFFFFFFF\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex16-f':_TE+b'FFFFFFFFFFFFFFFF\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex17-big':_TE+b'10000000000000000\r\nOK\r\n0\r\n\r\n',
- 'chunk-hex16-max':_TE+b'7FFFFFFFFFFFFFFF\r\nOK\r\n0\r\n\r\n',
- 'chunk-missing-crlf':_TE+b'2\r\nOKXX0\r\n\r\n',
- 'chunk-data-cr-only':_TE+b'2\r\nOK\rX0\r\n\r\n',
- 'chunk-data-lf':_TE+b'2\r\nOK\n0\r\n\r\n',
- 'chunk-all-lf':_TE+b'2\nOK\n0\n\n',
- 'chunk-trailer-lf':_TE+b'2\r\nOK\r\n0\r\nX-T: 1\n\n',
- 'eof-in-headers':_OK+b'Content-Length: 2\r\n',
- 'eof-in-chunk-size':_TE+b'2\r\nOK\r\n',
- 'eof-before-chunk-crlf':_TE+b'2\r\nOK',
- 'eof-in-trailers':_TE+b'2\r\nOK\r\n0\r\nX-T: 1\r\n',
- 'status-lf-only':b'HTTP/1.1 200 OK\nContent-Length: 2\nConnection: close\n\nOK',
- 'status-mixed-lf':b'HTTP/1.1 200 OK\r\nContent-Length: 2\nConnection: close\r\n\nOK',
- 'status-trailing-space':b'HTTP/1.1 200 \r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'reason-absent':b'HTTP/1.1 200\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'reason-latin1':b'HTTP/1.1 200 Caf\xe9\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'reason-control':b'HTTP/1.1 200 A\x01B\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK',
- 'info-lf':b'HTTP/1.1 103 Early\nLink: x\n\nHTTP/1.1 200 OK\nContent-Length: 2\n\nOK',
-}
 
 def response(row,head=False):
  if row['mode']=='empty':return b''
@@ -120,40 +77,207 @@ class Fixture:
   finally:self.sock.close()
  def close(self):
   self.thread.join(7)
-  if self.thread.is_alive():raise RuntimeError('fixture did not terminate')
+  if self.thread.is_alive():raise RuntimeError('fixture thread did not stop')
   if self.error:raise RuntimeError(self.error)
+
+def body_record(b):
+ return b.hex() if len(b)<=4096 else {'len':len(b),'sha256':hashlib.sha256(b).hexdigest()}
+
+class Connection:
+ """One accepted socket with a read buffer, so pipelined bytes are never lost."""
+ def __init__(self,sock):self.sock=sock;self.buf=b''
+ def more(self):
+  b=self.sock.recv(65536)
+  if not b:raise EOFError
+  self.buf+=b
+ def take(self,n):
+  while len(self.buf)<n:self.more()
+  out,self.buf=self.buf[:n],self.buf[n:];return out
+ def line(self):
+  while b'\r\n' not in self.buf:
+   self.more()
+   if len(self.buf)>65536:raise RuntimeError('oversized line')
+  i=self.buf.index(b'\r\n')+2;out,self.buf=self.buf[:i],self.buf[i:];return out
+
+class Server:
+ """Scripted listeners. A step is reply bytes, a callable (method, target,
+ lower-case header dict) returning a step, or a dict with `send` (bytes),
+ `keep` (serve the next request on this connection), `expect` (`continue`:
+ send 100 then read the body; `ignore`: read the body without a 100; `final`:
+ reply before reading the body) and `ops` (`('send',b)`, `('sleep',s)`,
+ `('hold',)` until the client closes, `('reset',)`). Without `keep` the
+ server half-closes after its reply and drains what the client still sends."""
+ def __init__(self,script):
+  self.script=list(script);self.lock=threading.Lock();self.requests=[];self.errors=[];self.unscripted=0;self.conns=0
+  self.stop=threading.Event();self.threads=[];self.socks=[]
+  for name,addr in LISTEN.items():
+   s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(addr);s.listen(16);s.settimeout(.05);self.socks.append(s)
+   t=threading.Thread(target=self.accept,args=(name,s),daemon=True);t.start();self.threads.append(t)
+ def accept(self,name,s):
+  while not self.stop.is_set():
+   try:c,_=s.accept()
+   except socket.timeout:continue
+   except OSError:return
+   with self.lock:cid=self.conns;self.conns+=1
+   t=threading.Thread(target=self.serve,args=(name,cid,c),daemon=True);t.start()
+   with self.lock:self.threads.append(t)
+ def next(self,req):
+  with self.lock:
+   self.requests.append(req)
+   if self.script:return self.script.pop(0)
+   self.unscripted+=1
+  return b'HTTP/1.1 599 Unscripted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+ def serve(self,name,cid,sock):
+  c=Connection(sock)
+  try:
+   sock.settimeout(10)
+   while True:
+    try:
+     while b'\r\n\r\n' not in c.buf:
+      c.more()
+      if len(c.buf)>1<<20:raise RuntimeError('oversized request head')
+    except EOFError:return
+    head,c.buf=c.buf.split(b'\r\n\r\n',1);head+=b'\r\n\r\n'
+    lines=head[:-4].split(b'\r\n');first=lines[0].split(b' ')
+    fields={}
+    for x in lines[1:]:
+     k,_,v=x.partition(b':');fields[k.strip().lower()]=v.strip()
+    req={'listener':name,'conn':cid,'head':head}
+    step=self.next(req)
+    if callable(step):step=step(first[0].decode('latin1'),first[1].decode('latin1') if len(first)>1 else '',fields)
+    if isinstance(step,bytes):step={'send':step}
+    chunked=b'chunked' in fields.get(b'transfer-encoding',b'').lower()
+    length=int(fields[b'content-length']) if fields.get(b'content-length',b'').isdigit() else 0
+    expect=fields.get(b'expect',b'').lower()==b'100-continue';mode=step.get('expect','continue')
+    body=b''
+    if not (expect and mode=='final'):
+     if expect and mode=='continue' and (chunked or length):sock.sendall(b'HTTP/1.1 100 Continue\r\n\r\n')
+     try:
+      if chunked:
+       while True:
+        ln=c.line();body+=ln;size=int(ln.split(b';')[0].strip() or b'0',16)
+        if size==0:
+         while True:
+          t=c.line();body+=t
+          if t==b'\r\n':break
+         break
+        body+=c.take(size+2)
+      elif length:body=c.take(length)
+     except EOFError:req['eof']=True
+    req['body']=body
+    ops=([('send',step['send'])] if 'send' in step else [])+list(step.get('ops',[]))
+    for op in ops:
+     if op[0]=='send':sock.sendall(op[1])
+     elif op[0]=='sleep':time.sleep(op[1])
+     elif op[0]=='hold':
+      try:
+       while not self.stop.is_set() and sock.recv(65536):pass
+      except OSError:pass
+      return
+     elif op[0]=='reset':sock.setsockopt(socket.SOL_SOCKET,socket.SO_LINGER,struct.pack('ii',1,0));return
+    if step.get('keep'):continue
+    try:
+     sock.shutdown(socket.SHUT_WR);sock.settimeout(2)
+     while sock.recv(65536):pass
+    except OSError:pass
+    return
+  except (BrokenPipeError,ConnectionResetError):pass
+  except Exception as e:self.errors.append(repr(e))
+  finally:sock.close()
+ def close(self):
+  self.stop.set()
+  for s in self.socks:s.close()
+  with self.lock:threads=list(self.threads)
+  for t in threads:t.join(12)
+  if any(t.is_alive() for t in threads):raise RuntimeError('fixture thread did not stop')
+  if self.errors:raise RuntimeError('; '.join(self.errors))
+  return {'requests':self.requests,'unscripted':self.unscripted,'unused':len(self.script)}
+
+def expand(text):
+ for k,v in ORIGINS.items():text=text.replace(k,v)
+ return text
+
+def plan(binary,row,work):
+ """argv and environment for one scripted row: an explicit command, a scratch
+ HOME, SHELL=/bin/sh and every proxy variable set empty. `env` may override
+ HOME, CURL_HOME and XDG_CONFIG_HOME (a relative value keeps paths printed in
+ diagnostics the same on every host) or remove one with None."""
+ home=str(work/'home')
+ env={'PATH':'/usr/bin:/bin','HOME':home,'CURL_HOME':home,'XDG_CONFIG_HOME':home,'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in PROXIES}}
+ for k,v in row.get('env',{}).items():
+  if k not in ('HOME','CURL_HOME','XDG_CONFIG_HOME'):raise ValueError('only the home variables may be overridden')
+  if v is None:env.pop(k,None)
+  else:env[k]=v
+ urls=row.get('urls',['{A}/case/'+row['name']])
+ argv=[str(work/'curl'),*row.get('prefix',PREFIX),*[expand(a) for a in row.get('args',[])],*[expand(u) for u in urls]]
+ return argv,env
+
+def tree(work):
+ out={}
+ for p in sorted(work.rglob('*')):
+  rel=str(p.relative_to(work))
+  if rel=='curl':continue
+  mode=oct(p.lstat().st_mode&0o7777)
+  if p.is_symlink():out[rel]={'link':os.readlink(p)}
+  elif p.is_dir():out[rel]={'dir':mode}
+  else:out[rel]={'mode':mode,'bytes':body_record(p.read_bytes())}
+ return out
+
+def substitute(head):return head.replace(b'User-Agent: howl/0.1.0\r\n',b'User-Agent: curl/8.23.0\r\n')
+
+def execute_script(binary,row,work):
+ for name,data in row.get('inputs',{}).items():
+  p=work/name;p.parent.mkdir(parents=True,exist_ok=True)
+  if data is None:p.mkdir(exist_ok=True)
+  else:p.write_bytes(data)
+ argv,env=plan(binary,row,work)
+ server=Server(row['script'])
+ try:p=subprocess.run(argv,cwd=work,env=env,input=row.get('stdin',b''),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=row.get('timeout',10))
+ finally:seen=server.close()
+ requests=[{'listener':r['listener'],'conn':r['conn'],'head':substitute(r['head']).hex(),'body':body_record(r['body'])} for r in seen['requests']]
+ return dict(stdout=p.stdout.hex(),stderr=p.stderr.hex(),status=p.returncode,files=tree(work),requests=requests,unscripted=seen['unscripted'],unused=seen['unused'])
 
 def execute(binary,row,base):
  work=base/row['name'];work.mkdir(parents=True);(work/'home').mkdir()
- for name,data in row.get('inputs',{}).items():(work/name).write_bytes(data)
  alias=work/'curl';alias.symlink_to(pathlib.Path(binary).resolve())
- env={'PATH':'/usr/bin:/bin','HOME':str(work/'home'),'CURL_HOME':str(work/'home'),'XDG_CONFIG_HOME':str(work/'home'),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}
+ if 'script' in row:return execute_script(binary,row,work)
+ for name,data in row.get('inputs',{}).items():(work/name).write_bytes(data)
+ env={'PATH':'/usr/bin:/bin','HOME':str(work/'home'),'CURL_HOME':str(work/'home'),'XDG_CONFIG_HOME':str(work/'home'),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in PROXIES}}
  url=f'http://127.0.0.1:{PORT}'+row.get('path','/case/'+row['name'])
  f=Fixture(row)
- try:p=subprocess.run([str(alias),'-q','-sS','--http1.1',*row['args'],url],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+ try:p=subprocess.run([str(alias),*PREFIX,*row['args'],url],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
  finally:f.close()
  files={p.name:p.read_bytes().hex() for p in work.iterdir() if p.is_file() and not p.is_symlink()}
- request=f.request.replace(b'User-Agent: howl/0.1.0\r\n',b'User-Agent: curl/8.23.0\r\n')
- return dict(stdout=p.stdout.hex(),stderr=p.stderr.hex(),status=p.returncode,files=files,request=request.hex())
+ return dict(stdout=p.stdout.hex(),stderr=p.stderr.hex(),status=p.returncode,files=files,request=substitute(f.request).hex())
 
-def run(binary,reference=None,capture=None,only=None):
- selected=[r for r in cases() if only is None or r['name']==only]
+def identity(family):
+ return {'server':digest(__file__),'cases':digest(family_path(family)),'pin':digest(ROOT/'howl-oracle.toml')}
+
+def run(binary,reference=None,capture=None,only=None,family=None):
+ """Run one family (or the family holding row `only`). `capture` and
+ `reference` name capture files; a reference must carry this identity."""
+ if only is not None:
+  owner=[r['family'] for r in cases() if r['name']==only]
+  if not owner:raise SystemExit('no such case')
+  family=owner[0]
+ if family is None:raise SystemExit('a family is required')
+ selected=[r for r in cases(family) if only is None or r['name']==only]
  if not selected:raise SystemExit('no such case')
  (ROOT/'target').mkdir(exist_ok=True)
  with tempfile.TemporaryDirectory(prefix='oracle-',dir=ROOT/'target') as d:
   base=pathlib.Path(d);have={r['name']:execute(binary,r,base) for r in selected}
- identity={'source':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'pin':hashlib.sha256((ROOT/'howl-oracle.toml').read_bytes()).hexdigest(),'cases':have}
- if capture:pathlib.Path(capture).write_text(json.dumps(identity,sort_keys=True)+'\n')
+ ident=identity(family);captured={'family':family,'identity':ident,'cases':have}
+ if capture:pathlib.Path(capture).parent.mkdir(parents=True,exist_ok=True);pathlib.Path(capture).write_text(json.dumps(captured,sort_keys=True)+'\n')
  if reference:
   expected=json.loads(pathlib.Path(reference).read_text())
-  if expected['source']!=identity['source']:raise SystemExit('fixture changed since oracle capture')
-  if expected.get('pin')!=identity['pin']:raise SystemExit('oracle pin changed since capture')
+  for key,message in [('server','fixture server changed since oracle capture'),('cases','case family changed since oracle capture'),('pin','oracle pin changed since capture')]:
+   if expected.get('identity',{}).get(key)!=ident[key]:raise SystemExit(message)
   fail=[]
   for name,value in have.items():
    if expected['cases'].get(name)!=value:
     fail.append(name);print('FAIL '+name,flush=True)
     (ROOT/'target'/('diff-'+name+'.json')).write_text(json.dumps({'expected':expected['cases'].get(name),'actual':value},indent=2))
    else:print('PASS '+name,flush=True)
-  print(f'{len(have)-len(fail)} agree / {len(fail)} differ / see tests/not-yet.txt')
+  print(f'{family}: {len(have)-len(fail)} agree / {len(fail)} differ / see tests/not-yet.txt')
   if fail:raise SystemExit(1)
- return identity
+ return captured
