@@ -77,6 +77,40 @@ all sixteen combinations of the measured version/status matrix, and the empty
 field as `response-empty-status-field`. It also holds `%{response_code}` as
 `000` on these failures. No exit-8 remapping is made.
 
+## A status code is exactly three digits
+
+RFC 9112 section 4 defines the status code as three digits, followed by a
+space before the reason phrase. The oracle reads the first three characters
+of the token as the code and ignores whatever follows them. Howl refuses any
+token that is not exactly three digits, with exit 1, the token named, and
+`%{response_code}` `000`:
+
+```
+NAME: (1) Malformed HTTP status code: 2000
+```
+
+The oracle's bytes for each measured token, after `HTTP/1.1`, with a two-byte
+body and `-w '\n%{response_code} %{http_code}\n'`:
+
+| Token | Oracle exit | Oracle stderr | Oracle stdout |
+| --- | --- | --- | --- |
+| `2000`, `2001`, `20000`, `200a`, `2000a`, `200.0` | 0 | none | `OK\n200 200\n` |
+| `2019` | 0 | none | `OK\n201 201\n` |
+| `3020` | 0 | none | `OK\n302 302\n` |
+| `4040` | 0 | none | `OK\n404 404\n` |
+| `5000` | 0 | none | `OK\n500 500\n` |
+| `9999` | 0 | none | `OK\n999 999\n` |
+| `1000` | 8 | `curl: (8) Invalid status line` | `\n100 100\n` |
+| `1999` | 8 | `curl: (8) Invalid status line` | `\n199 199\n` |
+| `0200` | 1 | `curl: (1) Unsupported response code in HTTP response` | `\n020 020\n` |
+| `0999` | 1 | `curl: (1) Unsupported response code in HTTP response` | `\n099 099\n` |
+
+The oracle also follows a `3020` response with a `Location` field as a 302
+redirect, and `-f` turns `4040` into exit 22. Howl prints the malformed-status
+diagnostic for every one of these tokens. `tools/parser-test` pins `2000` after
+HTTP/1.1 and HTTP/1.0 in its version and status matrix, and the other fourteen
+tokens as `oracle-status-token-*` and `howl-status-token-*`.
+
 ## Connection-refusal duration
 
 For the fixed loopback refusal row, the diagnostic remains exactly
@@ -118,9 +152,6 @@ These are not divergences, and remain discoverable here:
   does not clearly specify trailers, so the measured value is provisionally
   matched, not corrected. `size_header` includes that trailer's nonempty line,
   but not its final empty line. The write-out framing rows preserve both values.
-- The measured four-digit token `2000` is currently accepted as success and
-  reported as response code `200`, like the oracle. Its status is under review;
-  this entry is not a blanket acceptance rule for malformed status lines.
 
 Runtime-dependent timing/endpoint fields and TLS-specific refusal names have
 separate, narrowly typed comparison contracts when those features arrive. They
