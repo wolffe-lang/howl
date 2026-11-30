@@ -133,9 +133,12 @@ fn run(o: options.Options) -> int {
         eprint("{options.program()}: try '{options.program()} --help' for more information")
         return 2
     }
-    var result = 0
+    var result = 0, index = 0
     for given in o.urls {
         region transfer {
+            // The nth -T goes to the nth URL.
+            let upload = if index < o.uploads.len then copy o.uploads[index] else ""
+            index += 1
             var address = copy given
             if o.get && o.data.len > 0 {
                 address = with_query(given, o.data)
@@ -144,6 +147,7 @@ fn run(o: options.Options) -> int {
                     return 3
                 }
             }
+            if upload != "" { address = url.upload_url(address, upload) }
             let endpoint = url.parse(address) else |_| {
                 diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
                 return 3
@@ -155,7 +159,7 @@ fn run(o: options.Options) -> int {
             defer http1.close_sink(mut dump)
             var code = 0
             var r = http1.empty()
-            http1.transfer(o, endpoint, mut output, mut dump, mut r) else |e| match e {
+            http1.transfer(o, endpoint, upload, mut output, mut dump, mut r) else |e| match e {
                 Refused(ms) => {
                     diagnostic(
                         o,
@@ -212,9 +216,16 @@ fn run(o: options.Options) -> int {
                     diagnostic(o, 18, "transfer closed with outstanding read data remaining")
                     code = 18
                 },
+                Unreadable(path) => {
+                    let name = options.program()
+                    eprint("{name}: cannot open '{path}'")
+                    eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
+                    diagnostic(o, 26, "Failed to open/read local data from file/application")
+                    code = 26
+                },
                 _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
             }
-            if o.writeout != "" { writeout(o.writeout, r, address, file, http1.verb(o)) }
+            if o.writeout != "" { writeout(o.writeout, r, address, file, http1.verb(o, upload)) }
             result = code
         }
     }
