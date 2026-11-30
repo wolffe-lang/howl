@@ -30,7 +30,7 @@ fn value(key: str, r: http1.Result, address: str, file: str, verb: str) -> str {
     if key == "http_version" { return copy r.version }
     if key == "method" { return copy verb }
     if key == "size_download" { return "{r.downloaded}" }
-    if key == "size_upload" { return "0" }
+    if key == "size_upload" { return "{r.uploaded}" }
     if key == "num_connects" { return "{r.connects}" }
     if key == "num_headers" { return "{r.header_count}" }
     if key == "size_header" { return "{r.header_bytes}" }
@@ -89,6 +89,18 @@ fn writeout(format: str, r: http1.Result, address: str, file: str, verb: str) {
     }
 }
 
+/// The URL with the -G data as its query, after any query it already has and
+/// without its fragment; empty when the data holds a byte no URL may carry.
+fn with_query(address: str, data: List[byte]) -> str {
+    for b in data { if b as int <= 32 || b as int >= 127 { return "" } }
+    let query = str_from_utf8(data) else ""
+    let fragment = address.find("#") else address.len
+    let base = address[0..fragment]
+    if base.ends_with("?") { return "{base}{query}" }
+    if base.contains("?") { return "{base}&{query}" }
+    "{base}?{query}"
+}
+
 fn run(o: options.Options) -> int {
     if o.action == "help" {
         print("Usage: howl [options] URL")
@@ -103,20 +115,33 @@ fn run(o: options.Options) -> int {
     }
     if o.problem != "" {
         let name = options.program()
+        if o.warning {
+            if !o.silent { options.warn(o.problem) }
+            return o.code
+        }
+        if o.note != "" { eprint("{name}: {o.note}") }
         eprint("{name}: {o.problem}")
         // Option errors carry curl's second line, with the invocation name.
         if o.hint {
             eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
         }
-        return 2
+        return o.code
     }
     if o.urls.len == 0 {
         eprint("{options.program()}: try '{options.program()} --help' for more information")
         return 2
     }
     var result = 0
-    for address in o.urls {
+    for given in o.urls {
         region transfer {
+            var address = copy given
+            if o.get && o.data.len > 0 {
+                address = with_query(given, o.data)
+                if address == "" {
+                    diagnostic(o, 3, "URL rejected: Bad query")
+                    return 3
+                }
+            }
             let endpoint = url.parse(address) else |_| {
                 diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
                 return 3
