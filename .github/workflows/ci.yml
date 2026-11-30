@@ -78,7 +78,7 @@ jobs:
         with:
           name: linux-evidence
           path: |
-            target/reference.json
+            target/captures/
             target/writeout-reference.json
             target/diff-*.json
             target/static/identity.json
