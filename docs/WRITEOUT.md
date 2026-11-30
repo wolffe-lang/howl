@@ -9,7 +9,7 @@ not-yet refusal until the complete option/format grammar arrives.
 The row prefixes below are in `tools/writeout-test`. Implemented entries are
 compared against curl for length, chunked with/without trailers, close-delimited,
 informational, HEAD, failed HTTP, empty reply and truncated-body responses.
-The Linux captures are immutable replay inputs on macOS. Deferred entries have
+The committed captures in `tests/captures/` are the macOS replay inputs. Deferred entries have
 own-behavior refusal rows, not supposed curl-agreement rows.
 
 | Variable or form | State | Row prefix |

@@ -53,6 +53,8 @@ tools/check-test
 tools/build
 tools/oracle --only chunks-01
 tools/oracle
+tools/writeout-test
+tools/capture-check
 tools/mkhowl
 tools/oracle --bin target/static/howl
 tools/measure
@@ -72,11 +74,14 @@ streams a generated 4 GiB body to `/dev/null` and to a file, requiring peak RSS
 below 32 MiB and checking the completed file. A small post-exec C test launcher
 forks the measured program so Python's inherited RSS is not mistaken for the
 program's peak; a control process's floor is recorded beside every take.
-Unit programs run through wolf's
-test runner, an explicit checked run, a compiled native binary and lupin.
+Unit programs run through wolf's test runner, an explicit checked run, a
+compiled native binary and lupin.
 
-Linux runs the actual pinned oracle. macOS builds howl and runs the same fixture
-against immutable Linux captures, checking the fixture and oracle pin identities.
+Linux runs the actual pinned oracle, and `tools/capture-check` requires its
+fresh captures to equal the committed `tests/captures/` files byte for byte
+(`tools/capture-check --write` regenerates them after a fixture change). macOS
+builds howl and replays those committed captures against the same fixture,
+refusing any capture whose fixture, script or oracle-pin digest differs.
 macOS's own curl is never an oracle. Linux-only full-device reference rows are
 not described as native macOS measurements. CI has a Linux PR tier and a full
 Linux/macOS tier for the `full-matrix` or `release-matrix` labels, scheduled runs,

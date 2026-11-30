@@ -19,6 +19,8 @@
   GET/HEAD request before sending literal responses and creates byte captures.
   Body fixtures are small; the independent memory generator never stores 4 GiB.
 - `tools/oracle`: the pinned Linux oracle or strict immutable-capture replay.
+- `tests/captures/`: the pinned oracle's committed byte captures, replayed on
+  macOS; `tools/capture-check` holds them equal to a fresh Linux capture.
 - `tools/policy-test`, `tools/parser-test`: separate exact oracle/policy outputs
   for published differences; they do not weaken ordinary byte comparisons.
 - `tools/fixture-test`: script construction and stale-capture rejection.

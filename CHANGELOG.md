@@ -5,7 +5,8 @@
 - Add cleartext HTTP/1.1 GET/HEAD with bounded streaming, ordered request
   fields, raw header output and measured remote filenames.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
-  byte captures, with native macOS replay rather than a system oracle.
+  byte captures, committed and checked against a fresh capture on Linux, with
+  native macOS replay of those captures rather than a system oracle.
 - Add the explicit write-out surface/refusal table and published diagnostic
   differences, without claiming the remaining M1 features.
 - Gate checked/native/interpreter units, native/release/static comparisons,
