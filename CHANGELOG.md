@@ -21,6 +21,8 @@
   judged nothing; a control unit that always traps now proves every tier.
 - Refuse a status code that is not exactly three digits, `2000` included,
   and publish the oracle's bytes for fifteen such tokens.
+- Send `-e`/`--referer` after Accept, and with `;auto` name the previous URL,
+  without its fragment, on each request after a redirect; report `referer`.
 - Follow redirects with `-L`, `--max-redirs` and `--post301`/`--post302`/
   `--post303`, resolving each Location against the URL it came from and
   keeping custom Authorization, Cookie and Host fields on the first host and
