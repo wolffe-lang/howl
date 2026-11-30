@@ -34,7 +34,10 @@ fn main() {
     assert(stops(retry.plan(3, 2, 0, -1, 3016, 2500), false))
     // A delay of 3 with a budget of 2 is still waited out.
     assert(waits(retry.plan(1, 0, 3000, -1, 12, 2000), 3000))
-    // A Retry-After ending at or past the budget stops at once, with a warning.
+    // A Retry-After ending past the budget stops at once, with a warning;
+    // ending exactly at it still waits.
+    assert(waits(retry.plan(1, 0, 0, 2000, 0, 2000), 2000))
+    assert(stops(retry.plan(1, 0, 0, 2000, 1, 2000), true))
     assert(stops(retry.plan(1, 0, 0, 3000, 10, 2000), true))
     assert(stops(retry.plan(1, 0, 0, 2000, 12, 2000), true))
     assert(stops(retry.plan(1, 0, 0, 100000, 9, 2000), true))
