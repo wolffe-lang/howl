@@ -245,10 +245,11 @@ def folder(name):
  return name+'.'+hashlib.sha256(name.encode()).hexdigest()[:8]
 
 def execute(binary,row,base):
- """Run one row under umask 022, for the fixture's own directories and inputs
- and for the client, which inherits it: captures record modes, so they must
- not depend on the runner's umask. The caller's umask is restored after."""
- before=os.umask(UMASK)
+ """Run one row under umask 022, or the row's own `umask`, for the fixture's
+ own directories and inputs and for the client, which inherits it: captures
+ record modes, so they must not depend on the runner's umask. The caller's
+ umask is restored after."""
+ before=os.umask(row.get('umask',UMASK))
  try:return execute_row(binary,row,base)
  finally:os.umask(before)
 

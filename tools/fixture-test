@@ -72,6 +72,19 @@ def umask_pinned():
   got={k:r['files'][k] for k in ('made','madedir','home')}
   assert got=={'made':{'mode':'0o644','bytes':f.body_record(b'')},'madedir':{'dir':'0o755'},'home':{'dir':'0o755'}},got
 
+def umask_row():
+ """A row may name its own umask: under umask 077 a stand-in client makes a
+ 0o600 file and 0o700 directories whatever the runner's umask, which is
+ restored after."""
+ with tempfile.TemporaryDirectory(dir=root/'target') as d:
+  client=pathlib.Path(d)/'client';client.write_text('#!/bin/sh\n: > made\nmkdir madedir\n');client.chmod(0o755)
+  before=os.umask(0o002)
+  try:r=f.execute(str(client),dict(name='umask-row',script=[],umask=0o077),pathlib.Path(d)/'rows');after=os.umask(before)
+  finally:os.umask(before)
+  got={k:r['files'][k] for k in ('made','madedir','home')}
+  assert got=={'made':{'mode':'0o600','bytes':f.body_record(b'')},'madedir':{'dir':'0o700'},'home':{'dir':'0o700'}},got
+  assert after==0o002,oct(after)
+
 def chunked_response():
  raw=f.response(dict(mode='chunked',body=b'abc',chunk=2,trailers=True))
  assert raw.endswith(b'2;test=1\r\nab\r\n1;test=1\r\nc\r\n0\r\nX-Trailer: done\r\n\r\n')
@@ -152,7 +165,7 @@ def family_identity():
  finally:f.execute=original
 
 for name,fn in [('fixture-rows-unique',rows_unique),('fixture-rows-casefold',rows_casefold),('fixture-casefold-control',casefold_control),
-                ('fixture-folder-casefold',folder_casefold),('fixture-umask',umask_pinned),('fixture-chunked-response',chunked_response),('fixture-script-order',script_order),
+                ('fixture-folder-casefold',folder_casefold),('fixture-umask',umask_pinned),('fixture-umask-row',umask_row),('fixture-chunked-response',chunked_response),('fixture-script-order',script_order),
                 ('fixture-request-body-length',body_length),('fixture-request-body-chunked',body_chunked),('fixture-expect-continue',expect_continue),
                 ('fixture-expect-final',expect_final),('fixture-unscripted-request',unscripted),('fixture-unused-steps',unused),
                 ('fixture-row-plan',row_plan),('fixture-family-identity',family_identity)]:check(name,fn)
