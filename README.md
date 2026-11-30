@@ -12,7 +12,8 @@ bodies to stdout or a file in bounded chunks, including binary data. The
 measured malformed-framing cases (invalid lengths, chunk sizes or terminators,
 early EOF) fail with the reference's exit status and message. It supports `-o`,
 `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, `-X` (the method word, sent
-verbatim), `-L` with `--max-redirs` and `--post301`/`--post302`/`--post303`, form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
+verbatim), `-L` with `--max-redirs` and `--post301`/`--post302`/`--post303`, `-e` (with
+`;auto`), form posts with `-d`, `--data-ascii`, `--data-binary`, `--data-raw` and
 `--data-urlencode`, `-G` (the data as the query of a GET), uploads with `-T` (a
 file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
@@ -33,7 +34,7 @@ The initial write-out scalars include `http_code`/`response_code`, `http_version
 `method`, `size_download`, `size_upload`, `size_header`, `num_headers`,
 `num_connects`, `filename_effective`, `url`, `scheme`, `url.scheme` and
 `urle.scheme` (fourteen scalars in total), with `url_effective`, `redirect_url`
-and `num_redirects` for redirects. Literals, `%%`,
+and `num_redirects` for redirects and `referer` for `-e`. Literals, `%%`,
 newline/carriage-return/tab escapes, `%{stderr}` and `%{stdout}` are handled.
 Every other contracted variable or directive is refused by name with exit 2
 before a connection; no empty or invented placeholder value is emitted.
