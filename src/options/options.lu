@@ -20,6 +20,18 @@ pub struct Options {
     method: str,
     /// The problem is an option error, followed by the usage hint line.
     hint: bool,
+    /// The exit status for the problem: 2, or 26 for an unreadable data file.
+    code: int,
+    /// A line printed before the problem, such as the file that failed to open.
+    note: str,
+    /// The problem is a warning: wrapped after "Warning: ", and hidden by -s.
+    warning: bool,
+    /// The -d family's pieces, joined by &, in command-line order.
+    data: List[byte],
+    /// Some -d family option was given, even with empty data.
+    posting: bool,
+    /// -G: the data becomes the query of a GET instead of a POST body.
+    get: bool,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -88,6 +100,12 @@ pub fn parse(args: List[str]) -> Options {
         problem: "",
         method: "",
         hint: false,
+        code: 2,
+        note: "",
+        warning: false,
+        data: List[byte](),
+        posting: false,
+        get: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -100,7 +118,20 @@ pub fn parse(args: List[str]) -> Options {
         if arg == "--" { operands = true; continue }
         if arg == "--help" || arg == "--manual" { o.action = "help"; continue }
         if arg == "--version" { o.action = "version"; continue }
-        if arg == "--http1.1" || arg == "--disable" || arg == "-q" { continue }
+        // howl draws no progress meter, so turning it off changes nothing.
+        if arg == "--http1.1" || arg == "--disable" || arg == "-q" || arg == "--no-progress-meter" { continue }
+        if arg == "--data-ascii" || arg == "--data-binary" || arg == "--data-raw" || arg == "--data-urlencode" {
+            if i >= args.len {
+                o.problem = "option {arg}: requires parameter"
+                o.hint = true
+                return o
+            }
+            let value = copy args[i]
+            i += 1
+            add_data(arg, value, mut o)
+            if o.problem != "" { return o }
+            continue
+        }
         var keys = copy arg[1..]
         if arg.starts_with("--") {
             keys = match arg {
@@ -116,6 +147,8 @@ pub fn parse(args: List[str]) -> Options {
                 "--write-out" => "w",
                 "--dump-header" => "D",
                 "--request" => "X",
+                "--data" => "d",
+                "--get" => "G",
                 _ => { o.problem = "not yet implemented: {arg}"; return o },
             }
         }
@@ -133,13 +166,15 @@ pub fn parse(args: List[str]) -> Options {
                 o.include = true
             } else if k == "f" {
                 o.fail = true
+            } else if k == "G" {
+                o.get = true
             } else if k == "O" {
                 o.remote = true
             } else if k == "V" {
                 o.action = "version"
             } else if k == "h" {
                 o.action = "help"
-            } else if k == "o" || k == "H" || k == "A" || k == "w" || k == "D" || k == "X" {
+            } else if k == "o" || k == "H" || k == "A" || k == "w" || k == "D" || k == "X" || k == "d" {
                 var value = ""
                 if at < keys.len {
                     value = copy keys[at..]
@@ -168,6 +203,9 @@ pub fn parse(args: List[str]) -> Options {
                         return o
                     }
                     o.method = copy value
+                } else if k == "d" {
+                    add_data("-d", value, mut o)
+                    if o.problem != "" { return o }
                 } else {
                     o.dump = copy value
                 }
@@ -178,5 +216,123 @@ pub fn parse(args: List[str]) -> Options {
         }
     }
     if o.writeout != "" { o.problem = writeout_problem(o.writeout) }
+    if o.problem == "" && o.posting && !o.get && o.head {
+        o.problem = "You can only select one HTTP request method! You asked for both POST (-d, --data) and HEAD (-I, --head)."
+        o.warning = true
+    }
     o
+}
+
+/// Print a warning as curl does: the text wrapped at 70 columns after the last
+/// space that fits, the space kept at the line end, each line after "Warning: ".
+pub fn warn(text: str) {
+    var rest = copy text
+    while rest.len > 70 {
+        var cut = -1
+        for i in 0..70 { if rest[i..i + 1] == " " { cut = i } }
+        let end = if cut < 0 then 70 else cut + 1
+        eprint("Warning: {rest[0..end]}")
+        rest = copy rest[end..]
+    }
+    eprint("Warning: {rest}")
+}
+
+/// The bytes of a file, or of stdin for "-". A failure names the option, with
+/// exit 26: a file that cannot be opened is also named on a line of its own.
+fn slurp(path: str, option: str, mut o: Options) -> List[byte] {
+    var out = List[byte]()
+    var fd = 0
+    if path != "-" {
+        fd = fs_open(path) else |_| {
+            o.note = "Failed to open {path}"
+            o.problem = "option {option}: error encountered when reading a file"
+            o.code = 26
+            o.hint = true
+            return out
+        }
+    }
+    var done = false, failed = false
+    while !done {
+        let chunk = fs_read_chunk(fd, 65536) else |e| match e {
+            eof => { done = true; List[byte]() },
+            _ => { failed = true; List[byte]() },
+        }
+        if failed || chunk.len == 0 { done = true }
+        for b in chunk { (mut out).push(b) }
+    }
+    if path != "-" { fs_close(fd) else |_| {} }
+    if failed {
+        o.problem = "option {option}: error encountered when reading a file"
+        o.code = 26
+        o.hint = true
+    }
+    out
+}
+
+/// Percent-encode bytes from..to: unreserved bytes pass, a space becomes "+",
+/// every other byte is %XX in upper case.
+fn encode(bytes: List[byte], from: int, to: int) -> List[byte] {
+    let digits = "0123456789ABCDEF".bytes()
+    var out = List[byte]()
+    for i in from..to {
+        let c = bytes[i] as int
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126 {
+            (mut out).push(bytes[i])
+        } else if c == 32 {
+            (mut out).push(43 as byte)
+        } else {
+            (mut out).push(37 as byte)
+            (mut out).push(digits[c / 16])
+            (mut out).push(digits[c % 16])
+        }
+    }
+    out
+}
+
+/// One --data-urlencode piece: "content", "=content", "name=content",
+/// "@file" or "name@file", whichever of = and @ comes first deciding.
+fn urlencoded(value: str, option: str, mut o: Options) -> List[byte] {
+    let v = value.bytes()
+    var eq = -1, at = -1
+    for i in 0..v.len {
+        if eq < 0 && v[i] == 61 as byte { eq = i }
+        if at < 0 && v[i] == 64 as byte { at = i }
+    }
+    var out = List[byte]()
+    if eq >= 0 && (at < 0 || eq < at) {
+        for i in 0..eq { (mut out).push(v[i]) }
+        if eq > 0 { (mut out).push(61 as byte) }
+        for b in encode(v, eq + 1, v.len) { (mut out).push(b) }
+    } else if at >= 0 {
+        let content = slurp(value[at + 1..], option, mut o)
+        for i in 0..at { (mut out).push(v[i]) }
+        if at > 0 { (mut out).push(61 as byte) }
+        for b in encode(content, 0, content.len) { (mut out).push(b) }
+    } else {
+        out = encode(v, 0, v.len)
+    }
+    out
+}
+
+/// Append one -d family piece, joined to earlier ones by &. -d and
+/// --data-ascii read @file without CR, LF and NUL; --data-binary keeps every
+/// byte; --data-raw never reads a file.
+fn add_data(option: str, value: str, mut o: Options) {
+    var piece = List[byte]()
+    if option == "--data-urlencode" {
+        piece = urlencoded(value, option, mut o)
+    } else if option != "--data-raw" && value.starts_with("@") {
+        let content = slurp(value[1..], option, mut o)
+        for b in content {
+            if option == "--data-binary" || (b != 13 as byte && b != 10 as byte && b != 0 as byte) {
+                (mut piece).push(b)
+            }
+        }
+    } else {
+        piece = copy value.bytes()
+    }
+    if o.problem != "" { return }
+    if o.posting { (mut o.data).push(38 as byte) }
+    for b in piece { (mut o.data).push(b) }
+    o.posting = true
 }
