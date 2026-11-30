@@ -9,6 +9,18 @@ fn diagnostic(o: options.Options, code: int, text: str) {
     if !o.silent || o.show_error { eprint("{options.program()}: ({code}) {text}") }
 }
 
+/// Lowercase hexadecimal without padding, as the measured chunk diagnostic prints it.
+fn hex(n: int) -> str {
+    let digits = "0123456789abcdef"
+    var out = "", v = n
+    loop {
+        out = "{digits[v % 16..v % 16 + 1]}{out}"
+        v = v / 16
+        if v == 0 { return out }
+    }
+    out
+}
+
 fn value(key: str, r: http1.Result, address: str, file: str, head: bool) -> str {
     if key == "http_code" || key == "response_code" {
         if r.status < 10 { return "00{r.status}" }
@@ -143,6 +155,25 @@ fn run(o: options.Options) -> int {
                 invalid => {
                     diagnostic(o, 1, "Unsupported HTTP/1 subversion in response")
                     code = 1
+                },
+                BadLength => { diagnostic(o, 8, "Invalid Content-Length: value"); code = 8 },
+                NoColon => { diagnostic(o, 8, "Header without colon"); code = 8 },
+                BadChunk(c) => {
+                    diagnostic(o, 56, "chunk hex-length char not a hex digit: 0x{hex(c)}")
+                    code = 56
+                },
+                LongChunk => { diagnostic(o, 56, "chunk hex-length longer than 17"); code = 56 },
+                HugeChunk(digits) => {
+                    diagnostic(o, 56, "invalid chunk size: '{digits}'")
+                    code = 56
+                },
+                BadEncoding => {
+                    diagnostic(o, 56, "Malformed encoding found in chunked-encoding")
+                    code = 56
+                },
+                Unfinished => {
+                    diagnostic(o, 18, "transfer closed with outstanding read data remaining")
+                    code = 18
                 },
                 _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
             }
