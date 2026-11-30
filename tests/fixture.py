@@ -237,8 +237,14 @@ def execute_script(binary,row,work):
  requests=[{'listener':r['listener'],'conn':r['conn'],'head':substitute(r['head']).hex(),'body':body_record(r['body'])} for r in seen['requests']]
  return dict(stdout=p.stdout.hex(),stderr=p.stderr.hex(),status=p.returncode,files=tree(work),requests=requests,unscripted=seen['unscripted'],unused=seen['unused'])
 
+def folder(name):
+ """The file-system name for row `name`: the name, a dot and the first eight
+ hex digits of its sha256, so two names that differ only in letter case never
+ share a directory or file where the file system ignores case (hosted macOS)."""
+ return name+'.'+hashlib.sha256(name.encode()).hexdigest()[:8]
+
 def execute(binary,row,base):
- work=base/row['name'];work.mkdir(parents=True);(work/'home').mkdir()
+ work=base/folder(row['name']);work.mkdir(parents=True);(work/'home').mkdir()
  alias=work/'curl';alias.symlink_to(pathlib.Path(binary).resolve())
  if 'script' in row:return execute_script(binary,row,work)
  for name,data in row.get('inputs',{}).items():(work/name).write_bytes(data)
@@ -276,7 +282,7 @@ def run(binary,reference=None,capture=None,only=None,family=None):
   for name,value in have.items():
    if expected['cases'].get(name)!=value:
     fail.append(name);print('FAIL '+name,flush=True)
-    (ROOT/'target'/('diff-'+name+'.json')).write_text(json.dumps({'expected':expected['cases'].get(name),'actual':value},indent=2))
+    (ROOT/'target'/('diff-'+folder(name)+'.json')).write_text(json.dumps({'expected':expected['cases'].get(name),'actual':value},indent=2))
    else:print('PASS '+name,flush=True)
   print(f'{family}: {len(have)-len(fail)} agree / {len(fail)} differ / see tests/not-yet.txt')
   if fail:raise SystemExit(1)
