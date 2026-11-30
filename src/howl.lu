@@ -228,7 +228,7 @@ fn fetch(
             diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
             return 3
         }
-        hop.origin = endpoint.host == start.host && endpoint.port == start.port
+        hop.origin = endpoint.host == start.host
         let code = exchange(o, endpoint, hop, mut output, mut dump, mut r)
         if code != 0 { return code }
         if r.location == "" { return 0 }
