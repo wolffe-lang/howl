@@ -54,6 +54,11 @@ def cases():
  row('create-dirs-file-in-way',['--create-dirs','-o','afile/c'],inputs={'afile':b'x'})
  row('create-dirs-file-in-way-warn',['--create-dirs','-o','afile/c'],prefix=NP,inputs={'afile':b'x'})
  row('create-dirs-file-in-way-deep-warn',['--create-dirs','-o','afile/x/c'],prefix=NP,inputs={'afile':b'x'})
+ # A directory that cannot be made stops before any request, without a retry.
+ row('create-dirs-file-in-way-deep-w',['--create-dirs','-o','afile/x/c','-w','[%{filename_effective}]'],inputs={'afile':b'x'})
+ row('create-dirs-file-in-way-deep-s',['--create-dirs','-o','afile/x/c'],prefix=['-q','-s','--http1.1'],inputs={'afile':b'x'})
+ row('create-dirs-file-in-way-deep-D-warn',['--create-dirs','-D','afile/x/h','-o','f'],prefix=NP,inputs={'afile':b'x'})
+ row('create-dirs-file-in-way-deep-retry-warn',['--create-dirs','-o','afile/x/c','--retry','1','--retry-all-errors','--retry-delay','0.001'],prefix=NP,inputs={'afile':b'x'})
  row('o-directory-warn',['-o','od'],prefix=NP,inputs=OD)
  # The count is the first write's: the status line with -i, the first chunk; with
  # nothing to write the open fails at the end, 23 without a line of its own.
