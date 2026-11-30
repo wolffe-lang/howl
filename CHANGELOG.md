@@ -46,6 +46,8 @@
   each case family on its own.
 - Keep each row's scratch directory and diff file apart on a file system that
   ignores letter case, and refuse two row names equal under case folding.
+- Run every fixture row under umask 022, so captured file modes never depend
+  on the runner's umask.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
   native macOS replay of those captures rather than a system oracle.
