@@ -102,6 +102,12 @@ oracle starts a handshake. A target with user information stops with exit 2 and
 credential; the oracle sends it as Basic authorization. Both are howl-only rows
 in `tools/policy-test` until those features land.
 
+## Stdin uploads on a retry
+
+`-T -` with `--retry` is refused by name until its behaviour is decided: the
+oracle sends stdin again on a retry, empty, and exits 0. Its bytes are pinned in
+`tools/policy-test`.
+
 ## Matched ambiguities and quirks
 
 These are not divergences, and remain discoverable here:
@@ -114,7 +120,8 @@ These are not divergences, and remain discoverable here:
 - A trailing-slash remote name uses the last directory or `curl_response`;
   percent escapes are not decoded for `-O` filenames.
 - Retries treat 408, 429, 500, 502, 503, 504, 522 and 524 as transient, as the
-  manual lists. Retries arrive in the next option milestone.
+  manual lists, and wait 1, 2, 4 seconds and so on. The ten-minute cap on that
+  backoff is the manual's; no row has measured it.
 - An upload of more than 1,048,576 bytes, or of unknown length, sends
   `Expect: 100-continue`; smaller uploads do not. The body waits up to one second
   (`--expect100-timeout`) for a reply: a 100 or no reply sends it, and a final
