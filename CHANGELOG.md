@@ -16,6 +16,8 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Send the `-X`/`--request` method word verbatim, report it in
+  `%{method}`, and follow option errors with the usage line.
 - Serve scripted rows from two loopback listeners sharing one ordered
   script, recording every request with its body and connection, and capture
   each case family on its own.
