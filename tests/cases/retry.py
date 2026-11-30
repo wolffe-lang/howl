@@ -48,9 +48,9 @@ def cases():
              ('maxtime-neg',['--retry-max-time','-1']),('delay-huge',['--retry-delay','99999999999'])]:
   row('retry-parse-'+n,['--retry','1',*a],[R()])
  row('retry-parse-missing',['--retry'],[],urls=[])
- # A Retry-After that would end at or past --retry-max-time stops at once.
+ # A Retry-After that would end past --retry-max-time stops at once. Exactly at
+ # the budget the oracle's choice depends on elapsed milliseconds, so no row sits there.
  row('retry-ra-huge-maxtime',['--retry','1','--retry-max-time','2'],[bad(503,[(b'Retry-After',b'100')]),R()])
- row('retry-ra2-maxtime2',['--retry','1','--retry-max-time','2'],[bad(503,[(b'Retry-After',b'2')]),R()])
  row('retry-warn-ra-maxtime',['--retry','1','--retry-max-time','2'],[bad(503,[(b'Retry-After',b'3')]),R()],prefix=NP)
  # Sleeping rows: about thirty seconds per binary.
  row('retry-warn-503',['--retry','2'],[bad(503),bad(503),R()],prefix=NP,gaps=[1,2])
