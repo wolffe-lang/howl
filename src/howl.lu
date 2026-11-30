@@ -105,7 +105,9 @@ fn run(o: options.Options) -> int {
     if o.action == "help" {
         print("Usage: howl [options] URL")
         print("Stream an HTTP/1.1 GET or HEAD without storing the body in memory.")
-        print("Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD")
+        print(
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G",
+        )
         print("TLS, HTTP/2, uploads, redirects and compression are not yet implemented.")
         return 0
     }
