@@ -40,8 +40,22 @@ jobs:
         with:
           path: .downloads
           key: howl-toolchain-${{ runner.os }}-${{ hashFiles('wolf-toolchain.toml') }}
-      - name: Build pinned oracle tool image
-        run: docker build -t howl-tools -f ci/Containerfile ci
+      # The image is cached by its recipe; a restored image is still checked
+      # against howl-oracle.toml by tools/fetch-oracle in the next step.
+      - name: Restore the CI image
+        id: image-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/oracle-image
+          key: howl-ci-image-${{ hashFiles('ci/Containerfile', 'ci/bootstrap/*', 'ci/apt-retry') }}
+      - name: Restore or build the dated package snapshot image (package fetch)
+        run: python3 -I ci/oracle-image --cache "$RUNNER_TEMP/oracle-image"
+      - name: Save the CI image for later runs
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/oracle-image
+          key: ${{ steps.image-cache.outputs.cache-primary-key }}
       - name: Stage signed oracle and digest-pinned toolchain
         run: |
           docker run --name howl-stage --cpus 2 --memory 6g --memory-swap 6g -v "$PWD:/work" howl-tools sh -c 'set -eu; tools/fetch-oracle; tools/fetch-toolchain'
