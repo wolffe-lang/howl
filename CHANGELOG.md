@@ -16,6 +16,9 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Serve scripted rows from two loopback listeners sharing one ordered
+  script, recording every request with its body and connection, and capture
+  each case family on its own.
 - Add the signed curl 8.23.0 oracle, exact library identities and loopback-only
   byte captures, committed and checked against a fresh capture on Linux, with
   native macOS replay of those captures rather than a system oracle.
