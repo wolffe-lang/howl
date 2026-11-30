@@ -29,8 +29,6 @@ pub error Errors = {
     Unreadable(str),
     /// Resuming, the reply cannot continue the file: exit 33.
     Unresumable,
-    /// Resuming, a 206 without Content-Range: not decided yet.
-    NoRange,
 }
 
 /// Transfer counters and the final status; bodies are never stored here.
@@ -666,8 +664,9 @@ pub fn transfer(
     if hop.offset > 0 {
         if status == 416 { return }
         if status == 206 {
-            if !has_range { return NoRange }
-            if range_start >= 0 && range_start != hop.offset { return Unresumable }
+            // Decided: a 206 that names no range cannot be checked, so it is 33
+            // as well (the oracle drops it quietly into a file).
+            if !has_range || range_start >= 0 && range_start != hop.offset { return Unresumable }
         } else {
             if sized && length == hop.offset { return }
             return Unresumable

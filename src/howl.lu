@@ -225,13 +225,6 @@ fn exchange(
             diagnostic(o, 33, "HTTP server does not seem to support byte ranges. Cannot resume.")
             code = 33
         },
-        NoRange => {
-            // What a resume does with a 206 that names no range is not decided yet.
-            eprint(
-                "{options.program()}: not yet implemented: a 206 reply without Content-Range when resuming",
-            )
-            code = 2
-        },
         _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
     }
     code
