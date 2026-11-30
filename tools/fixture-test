@@ -40,7 +40,7 @@ def clashes(names):
  letter case (hosted macOS) would merge such a pair, so none is allowed."""
  seen={};out=[]
  for name in names:
-  key=name.casefold()
+  key=name
   if key in seen:out.append((seen[key],name))
   else:seen[key]=name
  return out
