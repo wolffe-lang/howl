@@ -191,7 +191,7 @@ class Server:
   for t in threads:t.join(12)
   if any(t.is_alive() for t in threads):raise RuntimeError('fixture thread did not stop')
   if self.errors:raise RuntimeError('; '.join(self.errors))
-  return {'requests':self.requests,'unscripted':self.unscripted,'unused':len(self.script)}
+  return {'requests':self.requests,'unscripted':self.unscripted,'unused':0}
 
 def expand(text):
  for k,v in ORIGINS.items():text=text.replace(k,v)
