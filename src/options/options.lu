@@ -66,6 +66,8 @@ pub struct Options {
     resume_given: bool,
     /// -r: the range sent after "bytes=", empty for none.
     range: str,
+    /// -J: a reply's Content-Disposition may name the -O file.
+    remote_header: bool,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -158,6 +160,7 @@ pub fn parse(args: List[str]) -> Options {
         resume_at: 0,
         resume_given: false,
         range: "",
+        remote_header: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -254,6 +257,7 @@ pub fn parse(args: List[str]) -> Options {
                 "--referer" => "e",
                 "--continue-at" => "C",
                 "--range" => "r",
+                "--remote-header-name" => "J",
                 _ => { o.problem = "not yet implemented: {arg}"; return o },
             }
         }
@@ -277,6 +281,8 @@ pub fn parse(args: List[str]) -> Options {
                 o.location = true
             } else if k == "O" {
                 o.remote = true
+            } else if k == "J" {
+                o.remote_header = true
             } else if k == "V" {
                 o.action = "version"
             } else if k == "h" {
@@ -382,6 +388,10 @@ pub fn parse(args: List[str]) -> Options {
     // sends the whole file under a Content-Range naming part of it).
     if o.problem == "" && o.range != "" && o.uploads.len > 0 {
         o.problem = "ranged uploads are not supported (-r with -T)"
+    }
+    if o.problem == "" && o.remote_header && o.resume_given {
+        o.problem = "--continue-at and --remote-header-name cannot be combined"
+        o.hint = true
     }
     if o.problem == "" && o.uploads.len > 0 && o.posting && !o.get {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and POST (-d, --data)."
