@@ -283,7 +283,7 @@ fn fetch(
         }
         hop = after(o, hop, r.status)
         // With ;auto, each later request names the URL it came from.
-        if o.auto_referer { hop.referer = url.without_fragment(current) }
+        if o.auto_referer { hop.referer = copy current }
         // stdin was read once and cannot be sent again.
         if hop.body && hop.upload == "-" {
             diagnostic(o, 65, "seek callback returned error 2")
