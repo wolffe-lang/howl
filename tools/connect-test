@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Only the named millisecond duration may differ for loopback refusal."""
+import os,pathlib,re,socket,subprocess,sys,tempfile
+root=pathlib.Path(__file__).resolve().parent.parent
+binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
+s=socket.socket();s.bind(('127.0.0.1',18782));s.close()
+(root/'target').mkdir(exist_ok=True)
+for name,exe in [('oracle',oracle),('howl',binary)]:
+ if name=='oracle' and not oracle.exists():continue
+ with tempfile.TemporaryDirectory(prefix='refused-',dir=root/'target') as d:
+  home=pathlib.Path(d);alias=home/'curl';alias.symlink_to(exe)
+  env={'PATH':'/usr/bin:/bin','HOME':str(home),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}
+  p=subprocess.run([str(alias),'-q','-sS','-w','%{response_code}','http://127.0.0.1:18782/refused'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+  pattern=rb'curl: \(7\) Failed to connect to 127\.0\.0\.1:18782 after ([0-9]+) ms: Could not connect to server\n'
+  match=re.fullmatch(pattern,p.stderr)
+  if p.returncode!=7 or p.stdout!=b'000' or match is None:print('FAIL '+name+'-refused '+repr((p.returncode,p.stdout,p.stderr)));raise SystemExit(1)
+  if int(match[1])>10000:raise SystemExit('FAIL unbounded-loopback-refusal-duration')
+  print('PASS '+name+'-refused duration_ms='+match[1].decode(),flush=True)
