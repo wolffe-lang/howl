@@ -16,6 +16,10 @@ pub struct Options {
     dump: str,
     action: str,
     problem: str,
+    /// The request method word from -X, sent verbatim; empty when not given.
+    method: str,
+    /// The problem is an option error, followed by the usage hint line.
+    hint: bool,
 }
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
@@ -82,6 +86,8 @@ pub fn parse(args: List[str]) -> Options {
         dump: "",
         action: "",
         problem: "",
+        method: "",
+        hint: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -109,6 +115,7 @@ pub fn parse(args: List[str]) -> Options {
                 "--user-agent" => "A",
                 "--write-out" => "w",
                 "--dump-header" => "D",
+                "--request" => "X",
                 _ => { o.problem = "not yet implemented: {arg}"; return o },
             }
         }
@@ -132,7 +139,7 @@ pub fn parse(args: List[str]) -> Options {
                 o.action = "version"
             } else if k == "h" {
                 o.action = "help"
-            } else if k == "o" || k == "H" || k == "A" || k == "w" || k == "D" {
+            } else if k == "o" || k == "H" || k == "A" || k == "w" || k == "D" || k == "X" {
                 var value = ""
                 if at < keys.len {
                     value = copy keys[at..]
@@ -142,6 +149,7 @@ pub fn parse(args: List[str]) -> Options {
                     i += 1
                 } else {
                     o.problem = "option -{k}: requires parameter"
+                    o.hint = true
                     return o
                 }
                 if k == "o" {
@@ -153,6 +161,13 @@ pub fn parse(args: List[str]) -> Options {
                     o.agent = copy value
                 } else if k == "w" {
                     o.writeout = copy value
+                } else if k == "X" {
+                    if value == "" {
+                        o.problem = "option -X: blank argument where content is expected"
+                        o.hint = true
+                        return o
+                    }
+                    o.method = copy value
                 } else {
                     o.dump = copy value
                 }
