@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Retry waits by the wall clock. Each retry row with `gaps` must show every
+gap between its requests within [nominal, nominal + 0.1 s]; tools/oracle
+compares the same rows' bytes. On Linux the pinned oracle runs them first."""
+import importlib.util,pathlib,sys,tempfile,time
+root=pathlib.Path(__file__).resolve().parent.parent
+spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
+BAND=0.1
+class Timed(f.Server):
+ """The fixture server, noting when each request's head has arrived."""
+ times=[]
+ def next(self,req):
+  Timed.times.append(time.monotonic());return super().next(req)
+f.Server=Timed
+binary=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl')
+rows=[r for r in f.cases('retry') if 'gaps' in r]
+(root/'target').mkdir(exist_ok=True);failed=[]
+for name,exe in [('oracle',oracle),('howl',binary)]:
+ if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
+ for row in rows:
+  Timed.times=[]
+  with tempfile.TemporaryDirectory(prefix='timing-',dir=root/'target') as d:f.execute(exe,row,pathlib.Path(d))
+  gaps=[b-a for a,b in zip(Timed.times,Timed.times[1:])]
+  good=len(gaps)==len(row['gaps']) and all(n<=g<=n+BAND for g,n in zip(gaps,row['gaps']))
+  label=name+'-'+row['name']
+  print(('PASS ' if good else 'FAIL ')+label+' gaps='+','.join('%.3f'%g for g in gaps),flush=True)
+  if not good:failed.append(label)
+raise SystemExit(1 if failed else 0)
