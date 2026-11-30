@@ -212,8 +212,8 @@ fn status_code(first: List[byte], mut stats: Result) -> int ! Errors {
     let token = str_from_utf8(first[sp + 1..end]) else ""
     // RFC 9112 section 4: exactly three digits, then a space or the line end.
     // The oracle reads three characters and ignores the rest; howl refuses.
-    if token.len != 3 { return BadStatus(copy token) }
-    let status = decimal(token) else |_| { return BadStatus(copy token) }
+    if token.len < 3 { return BadStatus(copy token) }
+    let status = decimal(token[0..3]) else |_| { return BadStatus(copy token) }
     if status < 100 { return BadStatus(copy token) }
     stats.version = copy version[5..]
     status
