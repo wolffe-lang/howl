@@ -157,15 +157,28 @@ scheduling function covers both sides of it.
 oracle sends stdin again on a retry, empty, and exits 0. Its bytes are pinned in
 `tools/policy-test`.
 
+## Undecided resume and range replies
+
+Two cases are refused by name until their behaviour is decided, with the
+oracle's bytes pinned in `tools/policy-test`. While resuming, a 206 reply that
+names no range stops with exit 2 and `not yet implemented: a 206 reply without
+Content-Range when resuming`: the oracle exits 0 and drops the body when the
+output file exists, and exits 33 when writing to stdout. `-r` with `-T` stops
+before connecting with `not yet implemented: -r with -T`: the oracle sends the
+range as `Content-Range: bytes <range>/<file size>` with the whole file as the
+body.
+
 ## Matched ambiguities and quirks
 
 These are not divergences, and remain discoverable here:
 
 - Decimal timeout syntax requires a leading digit: `0.1` is accepted while
   `.1` is rejected by the oracle. This option is not in the first-light CLI.
-- Resume is by byte offset, not content verification. Equal-length files can
-  be considered complete even when a server ignores Range. Resume arrives in
-  the next option milestone; no integrity guarantee is implied.
+- Resume is by byte offset, not content verification. While resuming, any reply
+  but a 206 or a 416 whose length equals what the file already holds ends the
+  transfer as complete, exit 0, even when a server ignored the Range; a 416 ends
+  it the same way. A 206's Content-Range is refused only when its first position
+  parses and differs from the offset. No integrity guarantee is implied.
 - A trailing-slash remote name uses the last directory or `curl_response`;
   percent escapes are not decoded for `-O` filenames.
 - Retries treat 408, 429, 500, 502, 503, 504, 522 and 524 as transient, as the
