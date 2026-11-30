@@ -16,6 +16,8 @@
   rather than a gate verdict, give the image step a timeout that outlasts that
   ladder, and cache the CI image by its recipe.
 - Show an empty status field quoted in the malformed-status diagnostic.
+- Send `-e`/`--referer` after Accept, and with `;auto` name the previous URL,
+  without its fragment, on each request after a redirect; report `referer`.
 - Follow redirects with `-L`, `--max-redirs` and `--post301`/`--post302`/
   `--post303`, resolving each Location against the URL it came from and
   keeping custom Authorization, Cookie and Host fields on the first host and
