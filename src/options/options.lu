@@ -439,14 +439,13 @@ fn integer(value: str) -> int {
 }
 
 /// Record one -T name for the next URL without a file. "." (stdin read
-/// without blocking), a directory and a glob pattern are not yet supported.
+/// without blocking) and a glob pattern are not yet supported; a directory
+/// fails when its transfer starts, as a missing file does.
 fn upload(value: str, mut o: Options) {
     if value == "." {
         o.problem = "not yet implemented: -T ."
     } else if value.contains("{{") || value.contains("[") {
         o.problem = "not yet implemented: -T with a glob pattern"
-    } else if value != "-" && fs_is_dir(value) {
-        o.problem = "not yet implemented: -T of a directory"
     } else {
         (mut o.uploads).push(copy value)
     }

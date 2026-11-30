@@ -482,6 +482,9 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
 fn open_source(upload: str) -> int ! Errors {
     if upload == "" { return -1 }
     if upload == "-" { return 0 }
+    // Decided: a directory cannot be read as an upload, so it fails as a missing
+    // file does (the oracle sends it as an empty body).
+    if fs_is_dir(upload) { return Unreadable(copy upload) }
     let fd = fs_open(upload) else |_| { return Unreadable(copy upload) }
     fd
 }
