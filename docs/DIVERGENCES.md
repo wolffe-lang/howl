@@ -195,6 +195,14 @@ that has none, reports the redirect's type in `%{content_type}` (`r/r` after a
 type of the requested document. Howl reports the final reply's Content-Type,
 empty when it has none; when the final reply has one, both report it.
 
+## Config file line numbers
+
+curl numbers a config file's lines by counting only the lines that hold an
+option, so an unknown option on the third line, after a comment and a blank
+line, is reported as `cfg:1`. Howl reports the physical line, `cfg:3`, so the
+number leads to the line. Both skip comments, indented ones included, and both
+report an indented option as an unknown option with an empty name.
+
 ## A range with an upload
 
 curl, given `-r` with `-T`, sends the range as `Content-Range: bytes <range>/<file
