@@ -72,6 +72,9 @@
   100), a trailer line of 4,096 (exit 100) and a header block past 307,200
   bytes (exit 56) with curl's messages; read past chunk-size lines of any
   length.
+- Send a fixture step's stray bytes with its reply in one write of at most
+  512 bytes, and report a request that arrives on that connection afterwards
+  as a named fixture error, so a late arrival cannot pass for a client fault.
 - Read config files with `-K`/`--config` and the default `.curlrc`
   (`$CURL_HOME`, `$XDG_CONFIG_HOME`, `$HOME`; off when `-q` or `--disable`
   comes first) with curl's line syntax, quoting, warnings and errors; start
