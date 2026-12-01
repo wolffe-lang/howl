@@ -23,7 +23,10 @@
   a payload-carrying error is constructed after leaving it. Connections go
   through std.net's `Socket`; one a reply leaves open waits in a pool, keyed
   by the URL's host spelling and port, for the next request in the whole
-  command line, and the pool is closed at exit.
+  command line, and the pool is closed at exit. Each field line is held until
+  the next one shows whether it is a fold, so a continuation joins the line
+  before it; status, field and trailer lines and the header block have the
+  reference's measured limits.
 - `tests/fixture.py`: raw-socket loopback servers and the row harness. A plain
   row gets one literal reply on one connection; a scripted row is served by
   listeners on 127.0.0.1:18780 and :18781 that share one ordered script and
