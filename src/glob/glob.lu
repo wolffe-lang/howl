@@ -295,12 +295,12 @@ pub fn start(g: Glob) -> List[int] {
 
 /// The next position, the last set varying fastest; false after the last.
 pub fn advance(g: Glob, mut at: List[int]) -> bool {
-    var k = g.sets.len - 1
-    while k >= 0 {
+    var k = 0
+    while k < g.sets.len {
         at[k] += 1
         if at[k] < count(g.sets[k]) { return true }
         at[k] = 0
-        k -= 1
+        k += 1
     }
     false
 }
