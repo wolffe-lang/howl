@@ -8,9 +8,11 @@
   value) with one handler per option, explicit not-yet refusals for the rest, and the command line as option groups.
   `Options` separates HEAD, header inclusion, fail policy, sink naming and the
   ordered custom field list. Later CLI expansion must preserve those distinctions.
+- `src/glob/`: URL and `-T` glob patterns parsed into literal pieces and sets, with curl's errors and positions,
+  and expanded one member at a time, never as a whole list.
 - `src/url/`: cleartext endpoint parsing, RFC dot-segment removal and measured
-  remote filename extraction. Escaped separators remain escaped. IPv6, userinfo,
-  glob expansion and complete error grammar remain explicitly unfinished.
+  remote filename extraction. Escaped separators remain escaped. IPv6, userinfo
+  and complete error grammar remain explicitly unfinished.
 - `src/retry/`: the retry schedule as one pure function (attempt, delay,
   Retry-After, elapsed time, budget), the Retry-After reader and the notice
   wording; no clock or sleep, so every measured schedule is a unit test.
