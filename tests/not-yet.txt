@@ -13,6 +13,11 @@ Measured against the oracle and not yet matched; no agreement row claims them:
   is assigned to the options follow-up.
 - Header and chunk-size lines over 64 KiB and header blocks over 256 KiB are
   refused with exit 1; the oracle's limits there are not measured yet.
+- A config file line naming an option curl has and howl does not yet is
+  refused by name before any connection, `not yet implemented: --verbose
+  (cfg:1)`, in a -K file and in the default file alike, as such options are
+  on the command line; curl applies it (and only notes a name it does not
+  know in the default file).
 - Connection reuse across URLs: when a reply allows it, the oracle sends the
   next URL's request on the same connection (`%{num_connects}` 1, then 0);
   howl opens a connection for every transfer. The measured row,
