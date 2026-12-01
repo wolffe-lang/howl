@@ -34,15 +34,19 @@ pub error Errors = {
     Unopened,
     /// A status or field line of FIELD_LIMIT bytes or more: exit 100.
     LongField,
+    /// A trailer line of TRAILER_LIMIT bytes or more: exit 100.
+    TrailerLong,
     /// The header lines so far, past BLOCK_LIMIT bytes: exit 56.
     LargeHeaders(int),
 }
 
 /// Measured limits: a status or field line of 102,400 bytes or more with its
-/// line end, and a header block (every status and field line from the first
-/// status line on, interim replies and the blank line included) past 307,200
-/// bytes are refused.
+/// line end, a trailer line of 4,096 or more, and a header block (every status
+/// and field line from the first status line on, interim replies and the
+/// blank line included) past 307,200 bytes are refused.
 const FIELD_LIMIT: int = 102400
+
+const TRAILER_LIMIT: int = 4096
 
 const BLOCK_LIMIT: int = 307200
 
@@ -479,12 +483,27 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
     n
 }
 
-/// Read one framing line inside a chunked body; EOF there is an unfinished transfer.
-fn chunk_line(mut s: net.Socket) -> List[byte] ! Errors {
-    line(mut s, 65538) else |e| match e {
+/// Read a chunk-size line inside a chunked body; EOF there is an unfinished
+/// transfer. Measured: its length has no limit (a 16 MiB extension is read
+/// past), so only its first 64 bytes are kept, enough for the size and its
+/// 17-digit limit.
+fn size_line(mut s: net.Socket) -> List[byte] ! Errors {
+    var bytes = List[byte]()
+    loop {
+        let b = chunk_octet(mut s)?
+        if bytes.len < 64 { (mut bytes).push(b) }
+        if b == 10 as byte { return bytes }
+    }
+    bytes
+}
+
+/// Read a trailer line; EOF there is an unfinished transfer, and one of
+/// TRAILER_LIMIT bytes or more is TrailerLong (measured).
+fn trailer_line(mut s: net.Socket) -> List[byte] ! Errors {
+    line(mut s, TRAILER_LIMIT) else |e| match e {
         closed => { return Unfinished },
         timeout => { return timeout },
-        LongField => { return invalid },
+        LongField => { return TrailerLong },
         _ => { return io },
     }
 }
@@ -1021,11 +1040,11 @@ fn settle(
 fn discard(mut s: net.Socket, chunks: bool, sized: bool, length: int) -> bool {
     if chunks {
         loop {
-            let line = chunk_line(mut s) else |_| { return false }
+            let line = size_line(mut s) else |_| { return false }
             let n = chunk_length(line) else |_| { return false }
             if n == 0 {
                 loop {
-                    let trailer = chunk_line(mut s) else |_| { return false }
+                    let trailer = trailer_line(mut s) else |_| { return false }
                     if content_len(trailer) == 0 { return true }
                 }
             }
@@ -1287,11 +1306,11 @@ fn converse(
     if !o.head && status != 204 && status != 304 && !ended {
         if chunks {
             loop {
-                let size = chunk_length(chunk_line(mut s)?)?
+                let size = chunk_length(size_line(mut s)?)?
                 if size == 0 {
                     var trailer_count = 0
                     loop {
-                        let trailer = chunk_line(mut s)?
+                        let trailer = trailer_line(mut s)?
                         let n = content_len(trailer)
                         if n == 0 { break }
                         trailer_count += 1

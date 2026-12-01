@@ -280,6 +280,10 @@ fn exchange(
             diagnostic(o, 100, "A value or data field grew larger than allowed")
             code = 100
         },
+        TrailerLong => {
+            diagnostic(o, 100, "Out of memory in chunked-encoding")
+            code = 100
+        },
         LargeHeaders(total) => {
             diagnostic(o, 56, "Too large response headers: {total} > 307200")
             code = 56
