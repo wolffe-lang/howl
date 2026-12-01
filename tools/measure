@@ -41,4 +41,29 @@ for label,path in [('null','/dev/null'),('file',str(out/'download'))]:
     if f.read(len(block))!=block:raise SystemExit('FAIL memory-file-bytes')
   pathlib.Path(path).unlink()
  print('PASS memory-'+label,flush=True)
+# The 10^18-member glob is expanded lazily: with -f --fail-early against a 404 it makes one
+# request and returns at once, within the 32 MiB peak and a 10-second wall-clock bound.
+s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('127.0.0.1',18781));s.listen(4);s.settimeout(.2);seen=[0];stop=threading.Event()
+def serve_404():
+ while not stop.is_set():
+  try:c,_=s.accept()
+  except OSError:continue
+  with c:
+   c.settimeout(5);request=b''
+   while b'\r\n\r\n' not in request:
+    b=c.recv(4096)
+    if not b:break
+    request+=b
+   seen[0]+=1;c.sendall(b'HTTP/1.1 404 Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nnf')
+t=threading.Thread(target=serve_404,daemon=True);t.start()
+env={'PATH':'/usr/bin:/bin','HOME':str(out/'home'),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']}}
+start=time.monotonic()
+try:p=subprocess.run([str(out/'rss-child'),str(binary),'-q','-sS','-f','--fail-early','http://127.0.0.1:18781/[1-1000000000][1-1000000000]'],env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+except subprocess.TimeoutExpired:stop.set();t.join(2);s.close();raise SystemExit('FAIL memory-glob-lazy timeout')
+wall=time.monotonic()-start;stop.set();t.join(2);s.close()
+usage=json.loads(p.stdout)
+record=dict(target='glob-lazy',status=usage['status'],requests=seen[0],peak_rss_bytes=usage['peak_rss_bytes'],floor_rss_bytes=floor['peak_rss_bytes'],wall=wall)
+results.append(record);print(json.dumps(record,sort_keys=True),flush=True)
+if record['status']!=22 or seen[0]!=1 or record['peak_rss_bytes']>=32*1024**2 or wall>=10:raise SystemExit('FAIL memory-glob-lazy')
+print('PASS memory-glob-lazy',flush=True)
 (out/'results.json').write_text(json.dumps(results,sort_keys=True)+'\n')
