@@ -6,6 +6,7 @@ use options
 use url
 use http1
 use retry
+use glob
 
 fn diagnostic(o: options.Options, code: int, text: str) {
     if !o.silent || o.show_error { eprint("{options.program()}: ({code}) {text}") }
@@ -130,12 +131,12 @@ fn kind_for(o: options.Options, index: int) -> int {
 /// remote name or the -o file its entry gives, under --output-dir (measured:
 /// joined with "/" as given, so an absolute or "../" name stays relative to it;
 /// "-" is stdout). Every later rule for naming output (a glob's #N) belongs here.
-fn output_for(o: options.Options, address: str, index: int) -> str {
+fn output_for(o: options.Options, address: str, index: int, g: glob.Glob, at: List[int]) -> str {
     let kind = kind_for(o, index)
     let name = if kind == options.REMOTE {
         url.remote_name(address)
     } else if kind == options.FILE {
-        copy o.outputs[index]
+        glob.substitute(o.outputs[index], g, at)
     } else {
         ""
     }
@@ -396,6 +397,156 @@ fn fetch(
     0
 }
 
+/// What one transfer leaves: its exit status, and whether the command stops
+/// there (an error that ends every later transfer).
+struct Outcome {
+    code: int,
+    stop: bool,
+}
+
+/// One transfer: `given` is the URL (a glob member), `upload` its -T name,
+/// `slot` the URL's place in its group (for output pairing), `first` the
+/// group's first URL number, and `g` at `at` the glob it came from (for #N).
+fn one(
+    o: options.Options,
+    given: str,
+    upload: str,
+    slot: int,
+    first: int,
+    g: glob.Glob,
+    at: List[int],
+    mut dump: http1.Sink,
+) -> Outcome {
+    region transfer {
+        var address = copy given
+        if o.get && o.data.len > 0 {
+            address = with_query(given, o.data)
+            if address == "" {
+                diagnostic(o, 3, "URL rejected: Bad query")
+                return Outcome { code: 3, stop: true }
+            }
+        }
+        if upload != "" { address = url.upload_url(address, upload) }
+        url.parse(address) else |_| {
+            // Measured: a space (from a glob member) is a bad path; the write-out still runs.
+            let why = if address.contains(" ") {
+                "Bad path"
+            } else {
+                "malformed or unsupported cleartext URL"
+            }
+            diagnostic(o, 3, "URL rejected: {why}")
+            var none = http1.empty()
+            none.urlnum = first + slot
+            if o.writeout != "" { writeout(o.writeout, none, address, "") }
+            return Outcome { code: 3, stop: true }
+        }
+        let file = output_for(o, address, slot, g, at)
+        let named = file != "" && file != "-"
+        // -C 0 is no resume; an upload cannot be resumed at all.
+        let resuming = o.resume_auto || o.resume_at > 0
+        if resuming && (upload != "" || http1.body(o)) {
+            diagnostic(o, 43, "HTTP upload cannot be resumed")
+            return Outcome { code: 43, stop: true }
+        }
+        // Measured: the directories exist before the transfer, after a refused
+        // connection or a failed reply too; --output-dir does not apply to -D.
+        // One that cannot be made stops the URL before any connection, without a
+        // retry, and leaves %{filename_effective} empty.
+        var unmade = ""
+        if o.create_dirs && named { unmade = make_dirs(file) }
+        if o.create_dirs && unmade == "" && o.dump != "" && o.dump != "-" {
+            unmade = make_dirs(o.dump)
+        }
+        if unmade != "" {
+            if !o.silent || o.show_error {
+                eprint("{options.program()}: Error creating directory {unmade}")
+            }
+            diagnostic(o, 23, "Failed writing received data to disk/application")
+            var none = http1.empty()
+            none.urlnum = first + slot
+            if o.writeout != "" { writeout(o.writeout, none, address, "") }
+            return Outcome { code: 23, stop: false }
+        }
+        // Measured: a -D file that cannot be created stops before any request,
+        // for this URL and every later one.
+        if !http1.open_dump(mut dump) {
+            if !o.silent || o.show_error {
+                eprint("{options.program()}: Failed to open {o.dump}")
+            }
+            diagnostic(o, 23, "Failed writing received data to disk/application")
+            return Outcome { code: 23, stop: true }
+        }
+        // A resumed file is appended to; on a retry -C - continues from
+        // what it holds, while -C N is cut back to its size before.
+        var before = 0
+        if named { before = fs_size(file) else 0 }
+        let keep = if o.resume_auto then -1 else before
+        var output = if resuming && named {
+            http1.resume_sink(file, keep)
+        } else if kind_for(o, slot) == options.REMOTE && o.remote_header {
+            http1.header_sink(file)
+        } else {
+            http1.sink(file)
+        }
+        output.dir = copy o.output_dir
+        output.body = true
+        output.loud = !o.silent
+        defer http1.close_sink(mut output)
+        var r = http1.empty()
+        let began = time.monotonic_ns()
+        var code = 0, done = 0
+        loop {
+            code = fetch(o, address, upload, resume_offset(o, file), mut output, mut dump, mut r)
+            let problem = transient(o, code, r)
+            if problem == "" { break }
+            let elapsed = (time.monotonic_ns() - began) / 1000000
+            let wait = if r.retry_after == "" {
+                -1
+            } else {
+                retry.retry_after(r.retry_after, time.unix_ms() / 1000)
+            }
+            let next = retry.plan(o.retries, done, o.retry_delay_ms, wait, elapsed, o.retry_max_ms)
+            if next.past_budget && !o.silent {
+                options.warn(
+                    "The Retry-After: time would make this command line exceed the maximum allowed time for retries.",
+                )
+            }
+            if !next.again { break }
+            // Decided: stdin was read once and cannot be sent again, so a retry
+            // that would resend it stops as a redirect does (the oracle sends it empty).
+            if upload == "-" {
+                diagnostic(o, 65, "seek callback returned error 2")
+                code = 65
+                break
+            }
+            if !o.silent { options.warn(retry.notice(problem, next.wait_ms, o.retries - done)) }
+            time.sleep(time.millis(next.wait_ms))
+            done += 1
+            // Each attempt starts at the first URL, and a file is written afresh.
+            http1.restart_sink(mut output)
+            r = http1.empty()
+        }
+        r.retries = done
+        r.urlnum = first + slot
+        if o.writeout != "" { writeout(o.writeout, r, address, output.path) }
+        return Outcome { code: code, stop: false }
+    }
+    Outcome { code: 0, stop: false }
+}
+
+/// A glob that does not parse (measured): exit 3, its text with the
+/// one-based position, the pattern, and a caret under that column.
+fn glob_error(o: options.Options, g: glob.Glob, shown: str) -> int {
+    diagnostic(o, 3, "{g.error} in position {g.position}:")
+    if !o.silent || o.show_error {
+        eprint(shown)
+        var caret = ""
+        for _i in 1..g.position { caret = "{caret} " }
+        eprint("{caret}^")
+    }
+    3
+}
+
 /// One option group: its URLs in order, the first being number `first` on the
 /// whole command line (for %{urlnum}). Returns the exit status.
 fn run(o: options.Options, first: int) -> int {
@@ -439,134 +590,29 @@ fn run(o: options.Options, first: int) -> int {
     defer http1.close_sink(mut dump)
     var result = 0, index = 0
     for given in o.urls {
-        region transfer {
-            // The nth -T goes to the nth URL.
-            let slot = index
-            let upload = if index < o.uploads.len then copy o.uploads[index] else ""
-            index += 1
-            var address = copy given
-            if o.get && o.data.len > 0 {
-                address = with_query(given, o.data)
-                if address == "" {
-                    diagnostic(o, 3, "URL rejected: Bad query")
-                    return 3
-                }
-            }
-            if upload != "" { address = url.upload_url(address, upload) }
-            url.parse(address) else |_| {
-                diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
-                return 3
-            }
-            let file = output_for(o, address, slot)
-            let named = file != "" && file != "-"
-            // -C 0 is no resume; an upload cannot be resumed at all.
-            let resuming = o.resume_auto || o.resume_at > 0
-            if resuming && (upload != "" || http1.body(o)) {
-                diagnostic(o, 43, "HTTP upload cannot be resumed")
-                return 43
-            }
-            // Measured: the directories exist before the transfer, after a refused
-            // connection or a failed reply too; --output-dir does not apply to -D.
-            // One that cannot be made stops the URL before any connection, without a
-            // retry, and leaves %{filename_effective} empty.
-            var unmade = ""
-            if o.create_dirs && named { unmade = make_dirs(file) }
-            if o.create_dirs && unmade == "" && o.dump != "" && o.dump != "-" {
-                unmade = make_dirs(o.dump)
-            }
-            if unmade != "" {
-                if !o.silent || o.show_error {
-                    eprint("{options.program()}: Error creating directory {unmade}")
-                }
-                diagnostic(o, 23, "Failed writing received data to disk/application")
-                var none = http1.empty()
-                none.urlnum = first + slot
-                if o.writeout != "" { writeout(o.writeout, none, address, "") }
-                if o.fail_early { return 23 }
-                result = 23
-                continue
-            }
-            // Measured: a -D file that cannot be created stops before any request,
-            // for this URL and every later one.
-            if !http1.open_dump(mut dump) {
-                if !o.silent || o.show_error {
-                    eprint("{options.program()}: Failed to open {o.dump}")
-                }
-                diagnostic(o, 23, "Failed writing received data to disk/application")
-                return 23
-            }
-            // A resumed file is appended to; on a retry -C - continues from
-            // what it holds, while -C N is cut back to its size before.
-            var before = 0
-            if named { before = fs_size(file) else 0 }
-            let keep = if o.resume_auto then -1 else before
-            var output = if resuming && named {
-                http1.resume_sink(file, keep)
-            } else if kind_for(o, slot) == options.REMOTE && o.remote_header {
-                http1.header_sink(file)
-            } else {
-                http1.sink(file)
-            }
-            output.dir = copy o.output_dir
-            output.body = true
-            output.loud = !o.silent
-            defer http1.close_sink(mut output)
-            var r = http1.empty()
-            let began = time.monotonic_ns()
-            var code = 0, done = 0
+        let slot = index
+        index += 1
+        // The nth -T goes to the nth URL; its name may be a glob too.
+        let pattern = if slot < o.uploads.len then copy o.uploads[slot] else ""
+        let g = if o.globoff then glob.literal(given) else glob.parse(given)
+        if g.error != "" { return glob_error(o, g, given) }
+        let up = if o.globoff || pattern == "-" then glob.literal(pattern) else glob.parse(pattern)
+        if up.error != "" { return glob_error(o, up, pattern) }
+        // Measured: the upload's members vary slower than the URL's.
+        var u = glob.start(up)
+        loop {
+            let upload = glob.text(up, u)
+            var at = glob.start(g)
             loop {
-                code = fetch(
-                    o,
-                    address,
-                    upload,
-                    resume_offset(o, file),
-                    mut output,
-                    mut dump,
-                    mut r,
-                )
-                let problem = transient(o, code, r)
-                if problem == "" { break }
-                let elapsed = (time.monotonic_ns() - began) / 1000000
-                let wait = if r.retry_after == "" {
-                    -1
-                } else {
-                    retry.retry_after(r.retry_after, time.unix_ms() / 1000)
-                }
-                let next = retry.plan(
-                    o.retries,
-                    done,
-                    o.retry_delay_ms,
-                    wait,
-                    elapsed,
-                    o.retry_max_ms,
-                )
-                if next.past_budget && !o.silent {
-                    options.warn(
-                        "The Retry-After: time would make this command line exceed the maximum allowed time for retries.",
-                    )
-                }
-                if !next.again { break }
-                // Decided: stdin was read once and cannot be sent again, so a retry
-                // that would resend it stops as a redirect does (the oracle sends it empty).
-                if upload == "-" {
-                    diagnostic(o, 65, "seek callback returned error 2")
-                    code = 65
-                    break
-                }
-                if !o.silent { options.warn(retry.notice(problem, next.wait_ms, o.retries - done)) }
-                time.sleep(time.millis(next.wait_ms))
-                done += 1
-                // Each attempt starts at the first URL, and a file is written afresh.
-                http1.restart_sink(mut output)
-                r = http1.empty()
+                let r = one(o, glob.text(g, at), upload, slot, first, g, at, mut dump)
+                if r.stop { return r.code }
+                // Measured: the exit status is the last transfer's, unless
+                // --fail-early stops at the first that fails.
+                result = r.code
+                if o.fail_early && r.code != 0 { return r.code }
+                if !glob.advance(g, mut at) { break }
             }
-            r.retries = done
-            r.urlnum = first + slot
-            if o.writeout != "" { writeout(o.writeout, r, address, output.path) }
-            // Measured: the exit status is the last URL's, unless --fail-early
-            // stops at the first that fails.
-            if o.fail_early && code != 0 { return code }
-            result = code
+            if !glob.advance(up, mut u) { break }
         }
     }
     result
