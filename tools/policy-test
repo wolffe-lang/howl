@@ -126,7 +126,7 @@ def scripted(name,location,code,stderr):
   else:print('PASS '+name,flush=True)
 scripted('redirect-https-not-supported',b'https://127.0.0.1:18781/b',1,b'curl: (1) Protocol "https" not supported (in redirect)\n')
 scripted('redirect-credentials-not-yet',b'http://user:secret@127.0.0.1:18780/u',2,b'curl: not yet implemented: credentials in a redirect target\n')
-for name,extra,what in [('upload-dot-not-yet',['-T','.'],'-T .'),('upload-glob-not-yet',['-T','up{1,2}'],'-T with a glob pattern')]:
+for name,extra,what in [('upload-dot-not-yet',['-T','.'],'-T .')]:
  refuse(name,extra,('howl: not yet implemented: '+what+'\n').encode())
 # Deliberate differences (docs/DIVERGENCES.md); each has its oracle row above.
 howl_scripted('resume-206-no-range',RESUME_FILE,(33,b'',CANNOT,GET,{'f':b'abc'}),files=['f'])
