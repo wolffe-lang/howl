@@ -68,6 +68,12 @@ NOCR=lambda body:b'HTTP/1.1 206 Test\r\nContent-Length: %d\r\nConnection: close\
 RESUME_FILE=dict(name='resume-206-no-range',args=['-C','-','-o','f'],urls=['{A}/x'],inputs={'f':b'abc'},script=[NOCR(b'def')])
 RESUME_STDOUT=dict(name='resume-206-no-range-stdout',args=['-C','2'],urls=['{A}/x'],script=[NOCR(b'cdef')])
 RESUME_NEW=dict(name='resume-206-no-range-new-file',args=['-C','-','-o','f'],urls=['{A}/x'],script=[NOCR(b'def')])
+# After a redirect to a reply without Content-Type the oracle reports the redirect's type;
+# howl reports the final reply's, empty here.
+CTYPE_REDIRECT=dict(name='ctype-redirect',args=['-L','-w','\n[%{content_type}]'],urls=['{A}/start'],script=[
+ b'HTTP/1.1 302 Moved\r\nLocation: /end\r\nContent-Type: r/r\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
+ b'HTTP/1.1 200 Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nend'])
+CTYPE_GETS=[(b'GET /start HTTP/1.1',b''),(b'GET /end HTTP/1.1',b'')]
 RANGE_UPLOAD=dict(name='range-upload',args=['-r','0-1','-T','up'],urls=['{A}/x'],inputs={'up':b'abcdefghij'},script=[b'HTTP/1.1 200 Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'])
 if (sys.platform.startswith('linux') and oracle.exists()):
  for alias in ('curl','howl','other-client'):check('oracle-fixed-prefix-'+alias,oracle,alias,'empty',[],52,b'curl: (52) Empty reply from server\n')
@@ -87,6 +93,8 @@ if (sys.platform.startswith('linux') and oracle.exists()):
  # Pinned until a range on an upload is decided: it names two bytes and sends all ten.
  head=b'PUT /x HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nContent-Range: bytes 0-1/10\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nContent-Length: 10\r\n\r\n'
  oracle_scripted('oracle-range-upload',RANGE_UPLOAD,(0,b'OK',b'',[(head,b'abcdefghij')]),heads=True)
+ # curl's bytes beside the decided difference: the redirect's type after it.
+ oracle_scripted('oracle-content-type-after-redirect',CTYPE_REDIRECT,(0,b'end\n[r/r]',b'',CTYPE_GETS))
 for alias in ('curl','howl','other-client'):
  check('invocation-prefix-'+alias,binary,alias,'empty',[],52,(alias+': (52) Empty reply from server\n').encode())
  if pathlib.Path('/dev/full').exists():check('single-write-prefix-'+alias,binary,alias,'length',['-o','/dev/full'],23,(alias+': (23) Failed writing body\n').encode())
@@ -113,5 +121,6 @@ refuse('range-upload-refused',['-r','0-1','-T','up'],b'howl: ranged uploads are 
 howl_scripted('retry-stdin-upload',dict(STDIN_RETRY,args=['--retry','1','--retry-delay','0.001','-T','-'],prefix=['-q','--no-progress-meter','--http1.1']),(65,b'bad',b'curl: (65) seek callback returned error 2\n',[(b'PUT /x HTTP/1.1',b'3\r\nxyz\r\n0\r\n\r\n')]))
 howl_scripted('retry-put-file-resends',dict(name='retry-put-file',args=['--retry','1','--retry-delay','0.001','-T','up'],urls=['{A}/x'],inputs={'up':b'xyz'},script=[BAD,GOOD]),(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'xyz'),(b'PUT /x HTTP/1.1',b'xyz')]))
 refuse('upload-directory',['-T','adir'],b"howl: cannot open 'adir'\nhowl: try 'howl --help' or 'howl --manual' for more information\nhowl: (26) Failed to open/read local data from file/application\n",code=26)
+howl_scripted('content-type-after-redirect',CTYPE_REDIRECT,(0,b'end\n[]',b'',CTYPE_GETS))
 howl_scripted('remote-header-name-retry',J_RETRY,(0,b'',b'',[(b'GET /x HTTP/1.1',b'')]*2,{'x':None,'second.txt':b'good'}),files=['x','second.txt'])
 raise SystemExit(1 if failed else 0)
