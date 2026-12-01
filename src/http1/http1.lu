@@ -747,12 +747,73 @@ fn send_body(
     if size == -1 { net.write_bytes(mut s, "0\r\n\r\n".bytes())? }
 }
 
-/// Stream one cleartext request to output, with optional raw header duplication.
-/// Write, Short and BadChunk preserve their distinct observed curl exit classes.
-/// A body that expects a 100 waits for a reply first: none in time sends it, a
-/// 100 sends it, and a final response before it replaces it.
-/// With `follow`, a 3xx response with a Location ends the request after its
-/// header block: its body is never written.
+/// A connection a reply left open, kept for a later request to the same host
+/// spelling and port.
+pub struct Kept {
+    host: str,
+    port: int,
+    sock: net.Socket,
+}
+
+/// No connection kept yet.
+pub fn pool() -> List[Kept] { List[Kept]() }
+
+/// Take the kept connection at `at` out of the pool.
+fn unpool(mut pool: List[Kept], at: int) -> net.Socket {
+    let s = copy pool[at].sock
+    var rest = List[Kept]()
+    for i in 0..pool.len { if i != at { (mut rest).push(copy pool[i]) } }
+    pool = copy rest
+    s
+}
+
+/// Close every kept connection.
+pub fn close_all(mut pool: List[Kept]) {
+    while pool.len > 0 {
+        let s = unpool(mut pool, 0)
+        net.close(take s) else |_| {}
+    }
+}
+
+/// The place of a usable kept connection to `host` and `port`, -1 when none.
+/// Measured: one that has become readable, because the server closed it or
+/// sent bytes no request asked for, is not used; it is closed and dropped.
+fn idle(mut pool: List[Kept], host: str, port: int) -> int {
+    var i = 0
+    while i < pool.len {
+        if pool[i].host == host && pool[i].port == port {
+            var set = List[int]()
+            (mut set).push(pool[i].sock.fd)
+            let ready = net.wait(set, 0) else List[int]()
+            if ready.len == 0 { return i }
+            let dead = unpool(mut pool, i)
+            net.close(take dead) else |_| {}
+            continue
+        }
+        i += 1
+    }
+    -1
+}
+
+/// Open a new connection, counted for %{num_connects}.
+fn dial(endpoint: url.Endpoint, mut stats: Result) -> net.Socket ! Errors {
+    let began = time.monotonic_ns()
+    let s = net.connect("{endpoint.host}:{endpoint.port}") else |e| match e {
+        refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
+        _ => { return io },
+    }
+    stats.connects += 1
+    s
+}
+
+/// What an exchange leaves its connection fit for.
+const SPENT: int = 0
+
+const KEEP: int = 1
+
+/// Stream one cleartext request to output, with optional raw header duplication,
+/// on a kept connection to the same host and port when there is one, else on a
+/// new one.
 pub fn transfer(
     o: options.Options,
     endpoint: url.Endpoint,
@@ -761,6 +822,7 @@ pub fn transfer(
     mut output: Sink,
     mut dump: Sink,
     mut stats: Result,
+    mut pool: List[Kept],
 ) -> () ! Errors {
     let upload = if hop.body then copy hop.upload else ""
     let source = open_source(upload)?
@@ -777,13 +839,142 @@ pub fn transfer(
     }
     stats.method = copy hop.word
     stats.referer = if hop.referer != "" && !overridden(o, "referer:") then copy hop.referer else ""
-    let began = time.monotonic_ns()
-    var s = net.connect("{endpoint.host}:{endpoint.port}") else |e| match e {
-        refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
-        _ => { return io },
+    let at = idle(mut pool, endpoint.host, endpoint.port)
+    if at >= 0 {
+        let kept = unpool(mut pool, at)
+        attempt(
+            take kept,
+            o,
+            endpoint,
+            hop,
+            follow,
+            source,
+            size,
+            mut output,
+            mut dump,
+            mut stats,
+            mut pool,
+        )?
+        return
     }
-    stats.connects += 1
-    defer net.close(take s) else |_| {}
+    let s = dial(endpoint, mut stats)?
+    attempt(
+        take s,
+        o,
+        endpoint,
+        hop,
+        follow,
+        source,
+        size,
+        mut output,
+        mut dump,
+        mut stats,
+        mut pool,
+    )?
+}
+
+/// One connection's part of a transfer: the exchange, then the connection kept
+/// for a later request or closed.
+fn attempt(
+    take s: net.Socket,
+    o: options.Options,
+    endpoint: url.Endpoint,
+    hop: Hop,
+    follow: bool,
+    source: int,
+    size: int,
+    mut output: Sink,
+    mut dump: Sink,
+    mut stats: Result,
+    mut pool: List[Kept],
+) -> () ! Errors {
+    var c = s
+    var state = SPENT
+    defer settle(mut pool, take c, endpoint, state)
+    state = converse(
+        mut c,
+        o,
+        endpoint,
+        hop,
+        follow,
+        source,
+        size,
+        mut output,
+        mut dump,
+        mut stats,
+    )?
+}
+
+/// Keep the connection for a later request, or close it.
+fn settle(mut pool: List[Kept], take s: net.Socket, endpoint: url.Endpoint, state: int) {
+    if state == KEEP {
+        (mut pool).push(copy Kept { host: copy endpoint.host, port: endpoint.port, sock: s })
+    } else {
+        net.close(take s) else |_| {}
+    }
+}
+
+/// Read past a body that is not written (a followed redirect's), so the
+/// connection can carry the next request; false when it cannot be read to its
+/// end.
+fn discard(mut s: net.Socket, chunks: bool, sized: bool, length: int) -> bool {
+    if chunks {
+        loop {
+            let line = chunk_line(mut s) else |_| { return false }
+            let n = chunk_length(line) else |_| { return false }
+            if n == 0 {
+                loop {
+                    let trailer = chunk_line(mut s) else |_| { return false }
+                    if content_len(trailer) == 0 { return true }
+                }
+            }
+            if !skip(mut s, n) { return false }
+            let end = chunk_octet(mut s) else |_| { return false }
+            if end == 13 as byte {
+                let lf = chunk_octet(mut s) else |_| { return false }
+                if lf != 10 as byte { return false }
+            } else if end != 10 as byte {
+                return false
+            }
+        }
+    }
+    sized && length >= 0 && skip(mut s, length)
+}
+
+/// Read and drop `count` bytes; false when the connection ends first.
+fn skip(mut s: net.Socket, count: int) -> bool {
+    var left = count
+    while left > 0 {
+        var took = 0
+        region scratch {
+            let amount = if left > 65536 then 65536 else left
+            let bytes = net.read_bytes(mut s, amount) else |_| { return false }
+            took = bytes.len
+        }
+        if took == 0 { return false }
+        left -= took
+    }
+    true
+}
+
+/// One request and its response on `s`, returning what the connection is fit
+/// for after it. Write, Short and BadChunk preserve their distinct observed
+/// curl exit classes. A body that expects a 100 waits for a reply first: none
+/// in time sends it, a 100 sends it, and a final response before it replaces
+/// it. With `follow`, a 3xx response with a Location ends the request after its
+/// header block: its body is never written.
+fn converse(
+    mut s: net.Socket,
+    o: options.Options,
+    endpoint: url.Endpoint,
+    hop: Hop,
+    follow: bool,
+    source: int,
+    size: int,
+    mut output: Sink,
+    mut dump: Sink,
+    mut stats: Result,
+) -> int ! Errors {
     net.write_bytes(mut s, request(o, endpoint, hop, size).bytes())?
     var pending = false
     if size >= -1 {
@@ -792,6 +983,8 @@ pub fn transfer(
     }
     var status = 0, length = -1, sized = false, chunks = false, ended = false
     var has_range = false, range_start = -1
+    // The Connection field's close and keep-alive members, case-insensitive.
+    var closing = false, alive = false
     // With -J the header block is held until the file it goes into is named.
     var held = List[byte]()
     loop {
@@ -814,6 +1007,8 @@ pub fn transfer(
         chunks = false
         has_range = false
         range_start = -1
+        closing = false
+        alive = false
         loop {
             let field = line(mut s) else |e| match e {
                 closed => { ended = true; List[byte]() },
@@ -867,6 +1062,18 @@ pub fn transfer(
                 if named(field, "retry-after:") {
                     stats.retry_after = str_from_utf8(field[12..n]) else ""
                 }
+                if named(field, "connection:") {
+                    let value = (str_from_utf8(field[11..n]) else "").lower()
+                    var from = 0
+                    for i in 0..value.len + 1 {
+                        if i == value.len || value[i..i + 1] == "," {
+                            let word = value[from..i].trim()
+                            if word == "close" { closing = true }
+                            if word == "keep-alive" { alive = true }
+                            from = i + 1
+                        }
+                    }
+                }
                 if named(field, "transfer-encoding:") {
                     let lower = (str_from_utf8(field[0..n]) else "").lower()
                     if lower.contains("chunked") { chunks = true }
@@ -892,19 +1099,29 @@ pub fn transfer(
         }
         if status >= 200 || ended { break }
     }
+    // Measured: a reply leaves the connection open when it is HTTP/1.1 without
+    // Connection: close, or HTTP/1.0 with Connection: keep-alive; the
+    // request's own Connection field does not matter.
+    let open = !ended && !closing && (stats.version == "1.1" || stats.version == "1.0" && alive)
+    let bodiless = o.head || status == 204 || status == 304
     if o.fail && status >= 400 { return Rejected(status) }
-    if follow && status >= 300 && status <= 399 && stats.location != "" { return }
+    if follow && status >= 300 && status <= 399 && stats.location != "" {
+        // Measured: a redirect's body is read past (up to 16 MiB tried) when
+        // the connection stays open for the next request.
+        if open && !pending && (bodiless || discard(mut s, chunks, sized, length)) { return KEEP }
+        return SPENT
+    }
     // Resuming (measured): a 416, or any reply but a 206 whose length is what
     // the file already holds, ends with nothing written; a 206 must not start
     // anywhere else; every other reply cannot continue the file.
     if hop.offset > 0 {
-        if status == 416 { return }
+        if status == 416 { return SPENT }
         if status == 206 {
             // Decided: a 206 that names no range cannot be checked, so it is 33
             // as well (the oracle drops it quietly into a file).
             if !has_range || range_start >= 0 && range_start != hop.offset { return Unresumable }
         } else {
-            if sized && length == hop.offset { return }
+            if sized && length == hop.offset { return SPENT }
             return Unresumable
         }
     }
@@ -955,4 +1172,11 @@ pub fn transfer(
     }
     stats.downloaded = downloaded
     if output.failed { return Unopened }
+    // A body read to its end by its length or its chunks leaves the
+    // connection usable; one that ends at the close does not.
+    if open && !pending && (bodiless || chunks || sized) {
+        KEEP
+    } else {
+        SPENT
+    }
 }

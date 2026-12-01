@@ -195,9 +195,19 @@ fn exchange(
     mut output: http1.Sink,
     mut dump: http1.Sink,
     mut r: http1.Result,
+    mut pool: List[http1.Kept],
 ) -> int {
     var code = 0
-    http1.transfer(o, endpoint, hop, o.location, mut output, mut dump, mut r) else |e| match e {
+    http1.transfer(
+        o,
+        endpoint,
+        hop,
+        o.location,
+        mut output,
+        mut dump,
+        mut r,
+        mut pool,
+    ) else |e| match e {
         Refused(ms) => {
             diagnostic(
                 o,
@@ -310,6 +320,7 @@ fn fetch(
     mut output: http1.Sink,
     mut dump: http1.Sink,
     mut r: http1.Result,
+    mut pool: List[http1.Kept],
 ) -> int {
     var current = url.absolute(address) else copy address
     r.effective = copy current
@@ -330,7 +341,7 @@ fn fetch(
             return 3
         }
         hop.origin = endpoint.host == start.host && endpoint.port == start.port
-        let code = exchange(o, endpoint, hop, mut output, mut dump, mut r)
+        let code = exchange(o, endpoint, hop, mut output, mut dump, mut r, mut pool)
         if code != 0 { return code }
         if r.location == "" { return 0 }
         if !o.location || r.status < 300 || r.status > 399 {
@@ -416,6 +427,7 @@ fn one(
     g: glob.Glob,
     at: List[int],
     mut dump: http1.Sink,
+    mut pool: List[http1.Kept],
 ) -> Outcome {
     region transfer {
         var address = copy given
@@ -496,7 +508,16 @@ fn one(
         let began = time.monotonic_ns()
         var code = 0, done = 0
         loop {
-            code = fetch(o, address, upload, resume_offset(o, file), mut output, mut dump, mut r)
+            code = fetch(
+                o,
+                address,
+                upload,
+                resume_offset(o, file),
+                mut output,
+                mut dump,
+                mut r,
+                mut pool,
+            )
             let problem = transient(o, code, r)
             if problem == "" { break }
             let elapsed = (time.monotonic_ns() - began) / 1000000
@@ -548,8 +569,9 @@ fn glob_error(o: options.Options, g: glob.Glob, shown: str) -> int {
 }
 
 /// One option group: its URLs in order, the first being number `first` on the
-/// whole command line (for %{urlnum}). Returns the exit status.
-fn run(o: options.Options, first: int) -> int {
+/// whole command line (for %{urlnum}). Returns the exit status. Connections a
+/// reply left open are kept in `pool` for later requests.
+fn run(o: options.Options, first: int, mut pool: List[http1.Kept]) -> int {
     if o.action == "help" {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
@@ -604,7 +626,7 @@ fn run(o: options.Options, first: int) -> int {
             let upload = glob.text(up, u)
             var at = glob.start(g)
             loop {
-                let r = one(o, glob.text(g, at), upload, slot, first, g, at, mut dump)
+                let r = one(o, glob.text(g, at), upload, slot, first, g, at, mut dump, mut pool)
                 if r.stop { return r.code }
                 // Measured: the exit status is the last transfer's, unless
                 // --fail-early stops at the first that fails.
@@ -620,9 +642,12 @@ fn run(o: options.Options, first: int) -> int {
 
 /// Each option group in order; the exit status is the last transfer's. A
 /// refusal or a help or version request ends the command before any transfer
-/// (parsing stopped at the group holding it).
+/// (parsing stopped at the group holding it). Measured: a connection left open
+/// serves later URLs in every group.
 fn run_all(groups: List[options.Options]) -> int {
-    for o in groups { if o.action != "" || o.problem != "" { return run(o, 0) } }
+    var pool = http1.pool()
+    defer http1.close_all(mut pool)
+    for o in groups { if o.action != "" || o.problem != "" { return run(o, 0, mut pool) } }
     var result = 0, first = 0
     for o in groups {
         // Measured: a last group with no URL fails after the groups before it ran.
@@ -632,7 +657,7 @@ fn run_all(groups: List[options.Options]) -> int {
             eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
             return 2
         }
-        result = run(o, first)
+        result = run(o, first, mut pool)
         first += o.urls.len
         if o.fail_early && result != 0 { return result }
     }
