@@ -62,6 +62,11 @@
   the last set varying fastest and an upload glob slower than the URL's;
   substitute `#N` and `#<name>` in `-o`; refuse a bad glob with curl's
   position and caret; take `-g`/`--globoff`.
+- Reuse a connection a reply leaves open for the next request to the same
+  host and port, across URLs, option groups, globs, redirects and retries, as
+  curl does: send a request again on a new connection when a kept one has
+  closed, resend without Expect after a 417, say HTTP/1.0 after an HTTP/1.0
+  reply, and count only new connections in `num_connects`.
 - Read config files with `-K`/`--config` and the default `.curlrc`
   (`$CURL_HOME`, `$XDG_CONFIG_HOME`, `$HOME`; off when `-q` or `--disable`
   comes first) with curl's line syntax, quoting, warnings and errors; start
