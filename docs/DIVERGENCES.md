@@ -187,6 +187,14 @@ not; resuming to stdout with `-C N`, it exits 33 for the same reply. Howl exits
 ranges. Cannot resume.`, and leaves the file as it was: a reply that does not
 say which bytes it carries cannot be checked against what was asked for.
 
+## `%{content_type}` after a redirect
+
+curl, following a redirect with `-L` whose reply has a Content-Type to a reply
+that has none, reports the redirect's type in `%{content_type}` (`r/r` after a
+302 carrying `Content-Type: r/r`). The manual describes the variable as the
+type of the requested document. Howl reports the final reply's Content-Type,
+empty when it has none; when the final reply has one, both report it.
+
 ## A range with an upload
 
 curl, given `-r` with `-T`, sends the range as `Content-Range: bytes <range>/<file
