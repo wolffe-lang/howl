@@ -50,7 +50,7 @@ follow-up. Progress/verbose presentation is also explicitly not-yet; ordinary
 reference comparisons use `-sS`, not an assertion about a default progress meter.
 
 TLS, HTTP/2, compression, authentication,
-cookies, proxies, URL globbing and config files are not implemented yet.
+cookies and proxies are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
 a later breadth milestone. Resume, when available, is by offset and is not an
 integrity check. See [the explicit not-yet list](tests/not-yet.txt).
