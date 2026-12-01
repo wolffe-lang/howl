@@ -57,6 +57,14 @@
   paths, mode 0750 less the umask, before any connection. A file that cannot
   be opened is curl's warning and exit 23 with the size of the first write;
   a directory that cannot be made stops the transfer before any request.
+- Read config files with `-K`/`--config` and the default `.curlrc`
+  (`$CURL_HOME`, `$XDG_CONFIG_HOME`, `$HOME`; off when `-q` or `--disable`
+  comes first) with curl's line syntax, quoting, warnings and errors; start
+  option groups with `--next`, `-:` or a file's `next`, with `--fail-early`
+  and `-s` reaching every group; accept `--url` and the `--no-` form of
+  boolean options. Number config lines physically (a deliberate difference),
+  refuse config options not built yet by name, and
+  send a chunked upload's Transfer-Encoding before the custom fields.
 - Read every option from one table and run the command line as option groups,
   with no change a user can see; config files and `--next` will use both.
 - Pair `-o`, `-O` and `--no-remote-name` with several URLs in order, name the
