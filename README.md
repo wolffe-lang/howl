@@ -24,7 +24,8 @@ order, `--remote-name-all`, `--no-remote-name` and `--fail-early`, `-K`/`--confi
 file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
-slashes as the pinned reference does.
+slashes as the pinned reference does. A connection a reply leaves open carries
+the next request to the same host and port, as the reference's does.
 
 ```sh
 tools/fetch-toolchain
