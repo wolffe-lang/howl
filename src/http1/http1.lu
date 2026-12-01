@@ -867,7 +867,7 @@ pub fn transfer(
         let kept = unpool(mut pool, at)
         let gone = attempt(
             take kept,
-            upload != "-",
+            false,
             version,
             o,
             endpoint,
