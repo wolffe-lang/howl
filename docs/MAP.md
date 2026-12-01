@@ -32,6 +32,8 @@
   listeners on 127.0.0.1:18780 and :18781 that share one ordered script and
   record every request's head and body with its listener and connection, so
   redirects, retries, uploads and connection reuse are compared byte for byte.
+  A step's stray bytes leave with its reply in one write of at most 512 bytes,
+  and a request that later arrives on that connection is a named fixture error.
   Body fixtures are small; the independent memory generator never stores 4 GiB.
   Each row runs under umask 022, or the row's own `umask`, since its captured
   files carry their modes.
