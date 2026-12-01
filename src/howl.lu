@@ -276,6 +276,14 @@ fn exchange(
             code = 33
         },
         Unopened => { code = 23 },
+        LongField => {
+            diagnostic(o, 100, "A value or data field grew larger than allowed")
+            code = 100
+        },
+        LargeHeaders(total) => {
+            diagnostic(o, 56, "Too large response headers: {total} > 307200")
+            code = 56
+        },
         _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
     }
     code

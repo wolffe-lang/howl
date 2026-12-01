@@ -32,7 +32,19 @@ pub error Errors = {
     /// The output file could not be opened and nothing was written to it: exit
     /// 23 with no diagnostic of its own.
     Unopened,
+    /// A status or field line of FIELD_LIMIT bytes or more: exit 100.
+    LongField,
+    /// The header lines so far, past BLOCK_LIMIT bytes: exit 56.
+    LargeHeaders(int),
 }
+
+/// Measured limits: a status or field line of 102,400 bytes or more with its
+/// line end, and a header block (every status and field line from the first
+/// status line on, interim replies and the blank line included) past 307,200
+/// bytes are refused.
+const FIELD_LIMIT: int = 102400
+
+const BLOCK_LIMIT: int = 307200
 
 /// Transfer counters and the final status; bodies are never stored here.
 pub struct Result {
@@ -331,14 +343,31 @@ fn octet(mut s: net.Socket) -> byte ! Errors {
     value
 }
 
-fn line(mut s: net.Socket) -> List[byte] ! Errors {
+/// One line with its end; LongField when it reaches `limit` bytes.
+fn line(mut s: net.Socket, limit: int) -> List[byte] ! Errors {
     var bytes = List[byte]()
     loop {
         let b = octet(mut s)?
         (mut bytes).push(b)
+        if bytes.len >= limit { return LongField }
         if b == 10 as byte { return bytes }
-        if bytes.len > 65536 { return invalid }
     }
+}
+
+/// A field line continued by a fold (measured): the earlier line without its
+/// trailing blanks, one space, the continuation without its leading blanks,
+/// then the continuation's line end.
+fn joined(field: List[byte], fold: List[byte]) -> List[byte] {
+    var end = content_len(field)
+    while end > 0 && blank(field[end - 1]) { end -= 1 }
+    var out = List[byte]()
+    for i in 0..end { (mut out).push(field[i]) }
+    (mut out).push(32 as byte)
+    let n = content_len(fold)
+    var from = 0
+    while from < n && blank(fold[from]) { from += 1 }
+    for i in from..fold.len { (mut out).push(fold[i]) }
+    out
 }
 
 /// The length of a received line without its LF and an optional CR before it.
@@ -452,10 +481,10 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
 
 /// Read one framing line inside a chunked body; EOF there is an unfinished transfer.
 fn chunk_line(mut s: net.Socket) -> List[byte] ! Errors {
-    line(mut s) else |e| match e {
+    line(mut s, 65538) else |e| match e {
         closed => { return Unfinished },
         timeout => { return timeout },
-        invalid => { return invalid },
+        LongField => { return invalid },
         _ => { return io },
     }
 }
@@ -1067,12 +1096,14 @@ fn converse(
     // With -J the header block is held until the file it goes into is named.
     var held = List[byte]()
     var replied = false
+    // The header block's size, interim replies included (measured).
+    var block = 0
     loop {
-        let first = line(mut s) else |e| match e {
+        let first = line(mut s, FIELD_LIMIT) else |e| match e {
             closed => { if stale && !replied { return STALE }; return closed },
             io => { if stale && !replied { return STALE }; return io },
             timeout => { return timeout },
-            invalid => { return invalid },
+            LongField => { return LongField },
             _ => { return io },
         }
         replied = true
@@ -1082,7 +1113,9 @@ fn converse(
         stats.header_bytes += first.len
         if o.include || o.head { show(mut output, mut held, first)? }
         if dump.fd != -2 { emit(mut dump, first)? }
-        var count = 0, block = first.len
+        block += first.len
+        if block > BLOCK_LIMIT { return LargeHeaders(block) }
+        var count = 0
         stats.header_count = 0
         stats.location = ""
         stats.locations = 0
@@ -1096,17 +1129,32 @@ fn converse(
         range_start = -1
         closing = false
         alive = false
+        // Measured: each field line is held until the next line shows it is not
+        // a fold (one starting with SP or HTAB), even when that line arrives in
+        // a later read. The held line is completed when the next line is any
+        // other, at the end of the block, at EOF, and before an error reading
+        // the next line is reported: it is checked, written (-i, -D), counted,
+        // and then the block limit is tested, so the line that crosses it is
+        // written.
+        var field = List[byte]()
+        var holding = false
         loop {
-            let field = line(mut s) else |e| match e {
+            var fault = 0
+            let got = line(mut s, FIELD_LIMIT) else |e| match e {
                 closed => { ended = true; List[byte]() },
-                timeout => { return timeout },
-                invalid => { return invalid },
-                _ => { return io },
+                timeout => { fault = 1; List[byte]() },
+                LongField => { fault = 2; List[byte]() },
+                _ => { fault = 3; List[byte]() },
             }
-            // Measured: EOF inside the field block ends the response without a body.
-            if ended { break }
-            let n = content_len(field)
-            if n > 0 && !blank(field[0]) {
+            if fault == 0 && !ended && got.len > 0 && blank(got[0]) {
+                // Measured: a fold with no field before it lacks a colon.
+                if !holding { return NoColon }
+                field = joined(field, got)
+                if field.len >= FIELD_LIMIT { return LongField }
+                continue
+            }
+            if holding {
+                let n = content_len(field)
                 var colon = false
                 for i in 0..n { if field[i] == 58 as byte { colon = true; break } }
                 if !colon { return NoColon }
@@ -1167,13 +1215,29 @@ fn converse(
                 }
                 count += 1
                 stats.header_count = count
+                stats.header_bytes += field.len
+                if o.include || o.head { show(mut output, mut held, field)? }
+                if dump.fd != -2 { emit(mut dump, field)? }
+                block += field.len
+                if block > BLOCK_LIMIT { return LargeHeaders(block) }
+                holding = false
             }
-            block += field.len
-            if block > 262144 { return invalid }
-            stats.header_bytes += field.len
-            if o.include || o.head { show(mut output, mut held, field)? }
-            if dump.fd != -2 { emit(mut dump, field)? }
-            if n == 0 { break }
+            if fault == 1 { return timeout }
+            if fault == 2 { return LongField }
+            if fault == 3 { return io }
+            // Measured: EOF inside the field block ends the response without a body.
+            if ended { break }
+            // The blank line ending the block counts toward its limit (measured).
+            if content_len(got) == 0 {
+                stats.header_bytes += got.len
+                if o.include || o.head { show(mut output, mut held, got)? }
+                if dump.fd != -2 { emit(mut dump, got)? }
+                block += got.len
+                if block > BLOCK_LIMIT { return LargeHeaders(block) }
+                break
+            }
+            field = got
+            holding = true
         }
         if held.len > 0 {
             emit(mut output, held)?
