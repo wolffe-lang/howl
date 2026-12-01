@@ -105,10 +105,16 @@ class Server:
  lower-case header dict) returning a step, or a dict with `send` (bytes),
  `keep` (serve the next request on this connection), `expect` (`continue`:
  send 100 then read the body; `ignore`: read the body without a 100; `final`:
- reply before reading the body) and `ops` (`('send',b)`, `('sleep',s)`,
- `('hold',)` until the client closes, `('reset',)`). Without `keep` the
- server half-closes after its reply and drains what the client still sends."""
+ reply before reading the body), `stray` (bytes no request asked for, sent
+ after the reply in the same write, the two at most STRAY_WRITE bytes; a
+ later request on that connection is a fixture error, since the client read
+ the stray bytes as the start of its next reply) and `ops` (`('send',b)`,
+ `('sleep',s)`, `('hold',)` until the client closes, `('reset',)`). Without
+ `keep` the server half-closes after its reply and drains what the client
+ still sends."""
  def __init__(self,script):
+  for step in script:
+   if isinstance(step,dict):stray_fits(step)
   self.script=list(script);self.lock=threading.Lock();self.requests=[];self.errors=[];self.unscripted=0;self.conns=0
   self.stop=threading.Event();self.threads=[];self.socks=[]
   for name,addr in LISTEN.items():
@@ -129,7 +135,7 @@ class Server:
    self.unscripted+=1
   return b'HTTP/1.1 599 Unscripted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
  def serve(self,name,cid,sock):
-  c=Connection(sock)
+  c=Connection(sock);strayed=False
   try:
    sock.settimeout(10)
    while True:
@@ -144,9 +150,12 @@ class Server:
     for x in lines[1:]:
      k,_,v=x.partition(b':');fields[k.strip().lower()]=v.strip()
     req={'listener':name,'conn':cid,'head':head}
+    if strayed:
+     self.errors.append('request on a connection that carried stray bytes');return
     step=self.next(req)
     if callable(step):step=step(first[0].decode('latin1'),first[1].decode('latin1') if len(first)>1 else '',fields)
     if isinstance(step,bytes):step={'send':step}
+    stray_fits(step);strayed='stray' in step
     chunked=b'chunked' in fields.get(b'transfer-encoding',b'').lower()
     length=int(fields[b'content-length']) if fields.get(b'content-length',b'').isdigit() else 0
     expect=fields.get(b'expect',b'').lower()==b'100-continue';mode=step.get('expect','continue')
@@ -166,7 +175,7 @@ class Server:
       elif length:body=c.take(length)
      except EOFError:req['eof']=True
     req['body']=body
-    ops=([('send',step['send'])] if 'send' in step else [])+list(step.get('ops',[]))
+    ops=ops_of(step)
     for op in ops:
      if op[0]=='send':sock.sendall(op[1])
      elif op[0]=='sleep':time.sleep(op[1])
@@ -193,6 +202,19 @@ class Server:
   if any(t.is_alive() for t in threads):raise RuntimeError('fixture thread did not stop')
   if self.errors:raise RuntimeError('; '.join(self.errors))
   return {'requests':self.requests,'unscripted':self.unscripted,'unused':len(self.script)}
+
+# A step's reply and its stray bytes go in one write this small, far below the
+# loopback MTU (65536 on Linux, 16384 on macOS), so they arrive together.
+STRAY_WRITE=512
+
+def stray_fits(step):
+ if 'stray' in step and len(step.get('send',b''))+len(step['stray'])>STRAY_WRITE:
+  raise ValueError('a step with stray bytes must fit one %d-byte write'%STRAY_WRITE)
+
+def ops_of(step):
+ """A step's operations: its reply with any stray bytes as one write, then its
+ own `ops`."""
+ return ([('send',step['send']+step.get('stray',b''))] if 'send' in step else [])+list(step.get('ops',[]))
 
 def expand(text):
  for k,v in ORIGINS.items():text=text.replace(k,v)

@@ -11,7 +11,7 @@ def R(status=200,body=b'OK',hdrs=(),close=True,reason=b'Test'):
  for k,v in hdrs:h+=k+b': '+v+b'\r\n'
  return h+b'Content-Length: %d\r\n'%len(body)+(b'Connection: close\r\n' if close else b'')+b'\r\n'+body
 
-def keep(reply):return {'send':reply,'keep':True}
+def keep(reply,stray=b''):return dict({'send':reply,'keep':True},**({'stray':stray} if stray else {}))
 
 ONE,TWO='{A}/one','{A}/two'
 W=['-w','%{num_connects}\n']
@@ -54,7 +54,7 @@ def cases():
  # not used; one that dies after the request is sent gets the request again
  # on a new connection, silently.
  row('reuse-half-close',W,[ONE,TWO],[{'send':R(body=b'1',close=False)},R2])
- row('reuse-stray',W,[ONE,TWO],[keep(R(body=b'1',close=False)+b'junk'),R2])
+ row('reuse-stray',W,[ONE,TWO],[keep(R(body=b'1',close=False),b'junk'),R2])
  row('reuse-dies-close',W,[ONE,TWO],[K1,{},R2])
  row('reuse-dies-reset',W,[ONE,TWO],[K1,{'ops':[('reset',)]},R2])
  # Every way a later request comes about.
