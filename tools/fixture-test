@@ -164,9 +164,38 @@ def family_identity():
     else:raise AssertionError('accepted a stale '+key)
  finally:f.execute=original
 
+def stray_one_write():
+ """A step's stray bytes leave with its reply in one write, so a client that
+ has read the reply's body already holds them."""
+ reply=ok(b'1',False)
+ assert f.ops_of({'send':reply,'stray':b'junk','keep':True})==[('send',reply+b'junk')]
+
+def stray_limit():
+ """A reply and its stray bytes must fit one 512-byte write; a larger step is
+ refused before any listener opens."""
+ try:server=f.Server([{'send':b'x'*500,'stray':b'y'*13}])
+ except ValueError as e:
+  assert 'stray' in str(e),str(e);return
+ server.close();raise AssertionError('accepted a stray step over 512 bytes')
+
+def stray_reuse_named():
+ """A request on a connection that carried stray bytes means the client read
+ them as the start of its next reply: the fixture reports that by name."""
+ reply=ok(b'1',False)
+ def talk():
+  with socket.create_connection(('127.0.0.1',18780),timeout=5) as a:
+   assert ask(a,GET(b'/one'),len(reply)+4)==reply+b'junk'
+   a.sendall(GET(b'/two'))
+   try:a.recv(65536)
+   except OSError:pass
+ try:serve([{'send':reply,'stray':b'junk','keep':True},ok(b'2')],talk)
+ except RuntimeError as e:assert 'request on a connection that carried stray bytes' in str(e),str(e)
+ else:raise AssertionError('a request after stray bytes went unreported')
+
 for name,fn in [('fixture-rows-unique',rows_unique),('fixture-rows-casefold',rows_casefold),('fixture-casefold-control',casefold_control),
                 ('fixture-folder-casefold',folder_casefold),('fixture-umask',umask_pinned),('fixture-umask-row',umask_row),('fixture-chunked-response',chunked_response),('fixture-script-order',script_order),
                 ('fixture-request-body-length',body_length),('fixture-request-body-chunked',body_chunked),('fixture-expect-continue',expect_continue),
                 ('fixture-expect-final',expect_final),('fixture-unscripted-request',unscripted),('fixture-unused-steps',unused),
-                ('fixture-row-plan',row_plan),('fixture-family-identity',family_identity)]:check(name,fn)
+                ('fixture-row-plan',row_plan),('fixture-family-identity',family_identity),('fixture-stray-one-write',stray_one_write),
+                ('fixture-stray-limit',stray_limit),('fixture-stray-reuse-named',stray_reuse_named)]:check(name,fn)
 raise SystemExit(1 if failed else 0)
