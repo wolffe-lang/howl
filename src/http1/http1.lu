@@ -637,8 +637,16 @@ pub fn body(o: options.Options) -> bool { o.posting && !o.get }
 /// User-Agent is howl's published identity exception. Never traps.
 /// `size` is the body's length, -1 for a chunked stdin upload, -2 for no body.
 /// Off the first URL's host and port, custom Authorization, Cookie and Host
-/// fields are left out, and the Host field is the URL's own again.
-pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) -> str {
+/// fields are left out, and the Host field is the URL's own again. `version`
+/// is the request line's HTTP version: 1.1, or 1.0 on a connection whose last
+/// reply was HTTP/1.0.
+pub fn request(
+    o: options.Options,
+    endpoint: url.Endpoint,
+    hop: Hop,
+    size: int,
+    version: str,
+) -> str {
     let method = hop.word
     var host = true, agent = true, accept = true, length = true, kind = true
     var coding = true, expect = true, refer = true, ranged = true
@@ -655,7 +663,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
         if key.starts_with("referer:") { refer = false }
         if key.starts_with("range:") { ranged = false }
     }
-    var out = "{method} {endpoint.target} HTTP/1.1\r\n"
+    var out = "{method} {endpoint.target} HTTP/{version}\r\n"
     if host { out = "{out}Host: {endpoint.authority}\r\n" }
     // A custom Host field with a value takes the default's place.
     for h in o.headers {
@@ -756,6 +764,9 @@ fn send_body(
 pub struct Kept {
     host: str,
     port: int,
+    /// The HTTP version of the last reply on it; measured: after an HTTP/1.0
+    /// reply the next request on the connection says HTTP/1.0 too.
+    version: str,
     sock: net.Socket,
 }
 
@@ -852,10 +863,12 @@ pub fn transfer(
     let at = idle(mut pool, endpoint.host, endpoint.port)
     if at >= 0 {
         let before = stats.uploaded
+        let version = copy pool[at].version
         let kept = unpool(mut pool, at)
         let gone = attempt(
             take kept,
             upload != "-",
+            version,
             o,
             endpoint,
             hop,
@@ -875,6 +888,7 @@ pub fn transfer(
         let _again = attempt(
             take s,
             false,
+            "1.1",
             o,
             endpoint,
             hop,
@@ -892,6 +906,7 @@ pub fn transfer(
     let _gone = attempt(
         take s,
         false,
+        "1.1",
         o,
         endpoint,
         hop,
@@ -912,6 +927,7 @@ pub fn transfer(
 fn attempt(
     take s: net.Socket,
     stale: bool,
+    version: str,
     o: options.Options,
     endpoint: url.Endpoint,
     hop: Hop,
@@ -925,12 +941,13 @@ fn attempt(
 ) -> bool ! Errors {
     var c = s
     var state = SPENT
-    defer settle(mut pool, take c, endpoint, state)
+    defer settle(mut pool, take c, endpoint, state, stats.version)
     var h = copy hop
     loop {
         state = converse(
             mut c,
             stale,
+            version,
             o,
             endpoint,
             h,
@@ -948,9 +965,22 @@ fn attempt(
 }
 
 /// Keep the connection for a later request, or close it.
-fn settle(mut pool: List[Kept], take s: net.Socket, endpoint: url.Endpoint, state: int) {
+fn settle(
+    mut pool: List[Kept],
+    take s: net.Socket,
+    endpoint: url.Endpoint,
+    state: int,
+    version: str,
+) {
     if state == KEEP {
-        (mut pool).push(copy Kept { host: copy endpoint.host, port: endpoint.port, sock: s })
+        (mut pool).push(
+            copy Kept {
+                host: copy endpoint.host,
+                port: endpoint.port,
+                version: copy version,
+                sock: s,
+            },
+        )
     } else {
         net.close(take s) else |_| {}
     }
@@ -1009,6 +1039,7 @@ fn skip(mut s: net.Socket, count: int) -> bool {
 fn converse(
     mut s: net.Socket,
     stale: bool,
+    version: str,
     o: options.Options,
     endpoint: url.Endpoint,
     hop: Hop,
@@ -1019,7 +1050,7 @@ fn converse(
     mut dump: Sink,
     mut stats: Result,
 ) -> int ! Errors {
-    net.write_bytes(mut s, request(o, endpoint, hop, size).bytes()) else |e| match e {
+    net.write_bytes(mut s, request(o, endpoint, hop, size, version).bytes()) else |e| match e {
         closed => { if stale { return STALE }; return closed },
         io => { if stale { return STALE }; return io },
         invalid => { return invalid },
