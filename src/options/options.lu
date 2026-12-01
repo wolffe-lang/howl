@@ -186,6 +186,7 @@ pub fn parse(args: List[str]) -> Options {
         create_dirs: false,
         fail_early: false,
     }
+    let t = table()
     var i = 0, operands = false
     while i < args.len {
         let arg = args[i]
@@ -195,155 +196,45 @@ pub fn parse(args: List[str]) -> Options {
             continue
         }
         if arg == "--" { operands = true; continue }
-        if arg == "--help" || arg == "--manual" { o.action = "help"; continue }
-        if arg == "--version" { o.action = "version"; continue }
-        // howl draws no progress meter, so turning it off changes nothing.
-        if arg == "--http1.1" || arg == "--disable" || arg == "-q" || arg == "--no-progress-meter" {
-            continue
-        }
-        if arg == "--post301" { o.post301 = true; continue }
-        if arg == "--post302" { o.post302 = true; continue }
-        if arg == "--post303" { o.post303 = true; continue }
-        if arg == "--retry-all-errors" { o.retry_all = true; continue }
-        if arg == "--retry-connrefused" { o.retry_connrefused = true; continue }
-        if arg == "--create-dirs" { o.create_dirs = true; continue }
-        if arg == "--fail-early" { o.fail_early = true; continue }
-        if arg == "--remote-name-all" { o.remote_all = true; continue }
-        if arg == "--no-remote-name-all" { o.remote_all = false; continue }
-        if arg == "--no-remote-name" {
-            (mut o.outputs).push("")
-            (mut o.kinds).push(STDOUT)
-            continue
-        }
-        if arg == "--data-ascii" ||
-            arg == "--data-binary" ||
-            arg == "--data-raw" ||
-            arg == "--data-urlencode" ||
-            arg == "--expect100-timeout" ||
-            arg == "--max-redirs" ||
-            arg == "--output-dir" ||
-            arg == "--retry" ||
-            arg == "--retry-delay" ||
-            arg == "--retry-max-time" {
-            if i >= args.len {
-                o.problem = "option {arg}: requires parameter"
-                o.hint = true
+        // Only the whole argument -q; as a bundled letter it is not yet supported.
+        if arg == "-q" { continue }
+        if arg.starts_with("--") {
+            let n = by_name(t, arg[2..])
+            if n < 0 {
+                o.problem = "not yet implemented: {arg}"
                 return o
             }
-            let value = copy args[i]
-            i += 1
-            if arg == "--retry" {
-                o.retries = integer(value)
-                if o.retries < 0 {
-                    let kind = if o.retries == not_a_number() then "proper" else "positive"
-                    o.problem = "option {arg}: expected a {kind} numerical parameter"
+            // An option with a short letter is named by it in diagnostics.
+            let spell = if t[n].short == "" then copy arg else "-{t[n].short}"
+            var value = ""
+            if t[n].value {
+                if i >= args.len {
+                    o.problem = "option {spell}: requires parameter"
                     o.hint = true
                     return o
                 }
-            } else if arg == "--retry-delay" || arg == "--retry-max-time" {
-                let ms = duration(value)
-                if ms < 0 {
-                    o.problem = "option {arg}: expected a proper numerical parameter"
-                    o.hint = true
-                    return o
-                }
-                if arg == "--retry-delay" { o.retry_delay_ms = ms } else { o.retry_max_ms = ms }
-            } else if arg == "--max-redirs" {
-                // -1 is no limit; any other negative number is refused.
-                o.max_redirs = integer(value)
-                if o.max_redirs < -1 {
-                    o.problem = "option {arg}: expected a proper numerical parameter"
-                    o.hint = true
-                    return o
-                }
-            } else if arg == "--output-dir" {
-                if value == "" {
-                    o.problem = "option {arg}: blank argument where content is expected"
-                    o.hint = true
-                    return o
-                }
-                o.output_dir = copy value
-            } else if arg == "--expect100-timeout" {
-                o.expect_ms = milliseconds(value)
-                if o.expect_ms < 0 {
-                    o.problem = "option {arg}: expected a proper numerical parameter"
-                    o.hint = true
-                    return o
-                }
-            } else {
-                add_data(arg, value, mut o)
-                if o.problem != "" { return o }
+                value = copy args[i]
+                i += 1
             }
+            apply(mut o, t[n].key, spell, value)
+            if o.problem != "" { return o }
             continue
         }
-        var keys = copy arg[1..]
-        if arg.starts_with("--") {
-            keys = match arg {
-                "--silent" => "s",
-                "--show-error" => "S",
-                "--head" => "I",
-                "--show-headers" | "--include" => "i",
-                "--fail" => "f",
-                "--remote-name" => "O",
-                "--output" => "o",
-                "--header" => "H",
-                "--user-agent" => "A",
-                "--write-out" => "w",
-                "--dump-header" => "D",
-                "--request" => "X",
-                "--data" => "d",
-                "--get" => "G",
-                "--upload-file" => "T",
-                "--location" => "L",
-                "--referer" => "e",
-                "--continue-at" => "C",
-                "--range" => "r",
-                "--remote-header-name" => "J",
-                _ => { o.problem = "not yet implemented: {arg}"; return o },
-            }
-        }
-        var at = 0
-        while at < keys.len {
-            let k = keys[at..at + 1]
+        // Bundled short letters; a value is the rest of the argument or the next one.
+        var at = 1
+        while at < arg.len {
+            let k = arg[at..at + 1]
             at += 1
-            if k == "s" {
-                o.silent = true
-            } else if k == "S" {
-                o.show_error = true
-            } else if k == "I" {
-                o.head = true
-            } else if k == "i" {
-                o.include = true
-            } else if k == "f" {
-                o.fail = true
-            } else if k == "G" {
-                o.get = true
-            } else if k == "L" {
-                o.location = true
-            } else if k == "O" {
-                (mut o.outputs).push("")
-                (mut o.kinds).push(REMOTE)
-            } else if k == "J" {
-                o.remote_header = true
-            } else if k == "V" {
-                o.action = "version"
-            } else if k == "h" {
-                o.action = "help"
-            } else if k == "o" ||
-                k == "H" ||
-                k == "A" ||
-                k == "w" ||
-                k == "D" ||
-                k == "X" ||
-                k == "d" ||
-                k == "T" ||
-                k == "e" ||
-                k == "C" ||
-                k == "r" {
-                var value = ""
-                if at < keys.len {
-                    value = copy keys[at..]
-                    at = keys.len
+            let n = by_short(t, k)
+            if n < 0 {
+                o.problem = "not yet implemented: -{k}"
+                return o
+            }
+            var value = ""
+            if t[n].value {
+                if at < arg.len {
+                    value = copy arg[at..]
+                    at = arg.len
                 } else if i < args.len {
                     value = copy args[i]
                     i += 1
@@ -352,69 +243,9 @@ pub fn parse(args: List[str]) -> Options {
                     o.hint = true
                     return o
                 }
-                if k == "o" {
-                    (mut o.outputs).push(copy value)
-                    (mut o.kinds).push(FILE)
-                } else if k == "H" {
-                    (mut o.headers).push(copy value)
-                } else if k == "A" {
-                    o.agent = copy value
-                } else if k == "w" {
-                    o.writeout = copy value
-                } else if k == "X" {
-                    if value == "" {
-                        o.problem = "option -X: blank argument where content is expected"
-                        o.hint = true
-                        return o
-                    }
-                    o.method = copy value
-                } else if k == "d" {
-                    add_data("-d", value, mut o)
-                    if o.problem != "" { return o }
-                } else if k == "T" {
-                    upload(value, mut o)
-                    if o.problem != "" { return o }
-                } else if k == "e" {
-                    // Only a final ";auto" is the flag; the rest is sent as given.
-                    o.auto_referer = value.ends_with(";auto")
-                    o.referer = if o.auto_referer then copy value[0..value.len - 5] else copy value
-                } else if k == "C" || k == "r" {
-                    // Measured: whichever of -C and -r comes second is refused.
-                    if k == "C" && o.range != "" || k == "r" && o.resume_given {
-                        o.note = "--continue-at is mutually exclusive with --range"
-                        o.problem = "option -{k}: is badly used here"
-                        o.hint = true
-                        return o
-                    }
-                    if k == "r" {
-                        if value == "" {
-                            o.problem = "option -r: blank argument where content is expected"
-                            o.hint = true
-                            return o
-                        }
-                        o.range = byte_range(value)
-                    } else if value == "-" {
-                        o.resume_auto = true
-                        o.resume_at = 0
-                        o.resume_given = true
-                    } else {
-                        let at = offset(value)
-                        if at < 0 {
-                            o.problem = "option -C: expected a proper numerical parameter"
-                            o.hint = true
-                            return o
-                        }
-                        o.resume_auto = false
-                        o.resume_at = at
-                        o.resume_given = true
-                    }
-                } else {
-                    o.dump = copy value
-                }
-            } else {
-                o.problem = "not yet implemented: -{k}"
-                return o
             }
+            apply(mut o, t[n].key, "-{k}", value)
+            if o.problem != "" { return o }
         }
     }
     if o.writeout != "" { o.problem = writeout_problem(o.writeout) }
@@ -440,6 +271,234 @@ pub fn parse(args: List[str]) -> Options {
         o.warning = true
     }
     o
+}
+
+/// The command line as option groups, each with its own options and URLs. One
+/// group for now; `--next` and a config file's `next` will start another.
+pub fn groups(args: List[str]) -> List[Options] {
+    var g = List[Options]()
+    (mut g).push(parse(args))
+    g
+}
+
+/// One option: the name it is spelled with after "--", the handler key every
+/// spelling of it shares, its short letter ("" for none) and whether it takes
+/// a value. The command line reads this one table.
+pub struct Spec {
+    name: str,
+    key: str,
+    short: str,
+    value: bool,
+}
+
+fn spec(name: str, key: str, short: str, value: bool) -> Spec {
+    Spec { name: copy name, key: copy key, short: copy short, value: value }
+}
+
+/// Every option howl accepts, in one place; anything else is refused by name
+/// as not yet implemented. --http1.1, --disable and --no-progress-meter change
+/// nothing (howl speaks HTTP/1.1 and draws no progress meter).
+pub fn table() -> List[Spec] {
+    var t = List[Spec]()
+    for s in [
+        spec("help", "help", "h", false),
+        spec("manual", "help", "", false),
+        spec("version", "version", "V", false),
+        spec("http1.1", "nothing", "", false),
+        spec("disable", "nothing", "", false),
+        spec("no-progress-meter", "nothing", "", false),
+        spec("silent", "silent", "s", false),
+        spec("show-error", "show-error", "S", false),
+        spec("head", "head", "I", false),
+        spec("show-headers", "include", "i", false),
+        spec("include", "include", "", false),
+        spec("fail", "fail", "f", false),
+        spec("fail-early", "fail-early", "", false),
+        spec("get", "get", "G", false),
+        spec("location", "location", "L", false),
+        spec("max-redirs", "max-redirs", "", true),
+        spec("post301", "post301", "", false),
+        spec("post302", "post302", "", false),
+        spec("post303", "post303", "", false),
+        spec("referer", "referer", "e", true),
+        spec("header", "header", "H", true),
+        spec("user-agent", "user-agent", "A", true),
+        spec("request", "request", "X", true),
+        spec("data", "data", "d", true),
+        spec("data-ascii", "data", "", true),
+        spec("data-binary", "data", "", true),
+        spec("data-raw", "data", "", true),
+        spec("data-urlencode", "data", "", true),
+        spec("upload-file", "upload-file", "T", true),
+        spec("expect100-timeout", "expect100-timeout", "", true),
+        spec("output", "output", "o", true),
+        spec("remote-name", "remote-name", "O", false),
+        spec("no-remote-name", "no-remote-name", "", false),
+        spec("remote-name-all", "remote-name-all", "", false),
+        spec("no-remote-name-all", "no-remote-name-all", "", false),
+        spec("remote-header-name", "remote-header-name", "J", false),
+        spec("output-dir", "output-dir", "", true),
+        spec("create-dirs", "create-dirs", "", false),
+        spec("dump-header", "dump-header", "D", true),
+        spec("write-out", "write-out", "w", true),
+        spec("continue-at", "continue-at", "C", true),
+        spec("range", "range", "r", true),
+        spec("retry", "retry", "", true),
+        spec("retry-delay", "retry-delay", "", true),
+        spec("retry-max-time", "retry-max-time", "", true),
+        spec("retry-all-errors", "retry-all-errors", "", false),
+        spec("retry-connrefused", "retry-connrefused", "", false),
+    ] { (mut t).push(s) }
+    t
+}
+
+/// The table entry spelled `name` after "--", -1 for none.
+pub fn by_name(t: List[Spec], name: str) -> int {
+    for n in 0..t.len { if t[n].name == name { return n } }
+    -1
+}
+
+/// The table entry with short letter `k`, -1 for none.
+pub fn by_short(t: List[Spec], k: str) -> int {
+    for n in 0..t.len { if t[n].short == k { return n } }
+    -1
+}
+
+/// Apply one option by its handler key. `spell` is how diagnostics name it
+/// (its short letter when it has one) and `value` its argument; a refusal is
+/// left in `o.problem`.
+pub fn apply(mut o: Options, key: str, spell: str, value: str) {
+    match key {
+        "help" => { o.action = "help" },
+        "version" => { o.action = "version" },
+        "nothing" => {},
+        "silent" => { o.silent = true },
+        "show-error" => { o.show_error = true },
+        "head" => { o.head = true },
+        "include" => { o.include = true },
+        "fail" => { o.fail = true },
+        "fail-early" => { o.fail_early = true },
+        "get" => { o.get = true },
+        "location" => { o.location = true },
+        "post301" => { o.post301 = true },
+        "post302" => { o.post302 = true },
+        "post303" => { o.post303 = true },
+        "remote-name" => {
+            (mut o.outputs).push("")
+            (mut o.kinds).push(REMOTE)
+        },
+        "no-remote-name" => {
+            (mut o.outputs).push("")
+            (mut o.kinds).push(STDOUT)
+        },
+        "remote-name-all" => { o.remote_all = true },
+        "no-remote-name-all" => { o.remote_all = false },
+        "remote-header-name" => { o.remote_header = true },
+        "create-dirs" => { o.create_dirs = true },
+        "retry-all-errors" => { o.retry_all = true },
+        "retry-connrefused" => { o.retry_connrefused = true },
+        _ => { apply_value(mut o, key, spell, value) },
+    }
+}
+
+/// The options that take a value.
+fn apply_value(mut o: Options, key: str, spell: str, value: str) {
+    if key == "output" {
+        (mut o.outputs).push(copy value)
+        (mut o.kinds).push(FILE)
+    } else if key == "header" {
+        (mut o.headers).push(copy value)
+    } else if key == "user-agent" {
+        o.agent = copy value
+    } else if key == "write-out" {
+        o.writeout = copy value
+    } else if key == "dump-header" {
+        o.dump = copy value
+    } else if key == "request" {
+        if value == "" {
+            o.problem = "option {spell}: blank argument where content is expected"
+            o.hint = true
+            return
+        }
+        o.method = copy value
+    } else if key == "data" {
+        add_data(spell, value, mut o)
+    } else if key == "upload-file" {
+        upload(value, mut o)
+    } else if key == "referer" {
+        // Only a final ";auto" is the flag; the rest is sent as given.
+        o.auto_referer = value.ends_with(";auto")
+        o.referer = if o.auto_referer then copy value[0..value.len - 5] else copy value
+    } else if key == "continue-at" || key == "range" {
+        resume_or_range(mut o, key, spell, value)
+    } else if key == "output-dir" {
+        if value == "" {
+            o.problem = "option {spell}: blank argument where content is expected"
+            o.hint = true
+            return
+        }
+        o.output_dir = copy value
+    } else if key == "retry" {
+        o.retries = integer(value)
+        if o.retries < 0 {
+            let kind = if o.retries == not_a_number() then "proper" else "positive"
+            o.problem = "option {spell}: expected a {kind} numerical parameter"
+            o.hint = true
+        }
+    } else if key == "retry-delay" || key == "retry-max-time" {
+        let ms = duration(value)
+        if ms < 0 {
+            o.problem = "option {spell}: expected a proper numerical parameter"
+            o.hint = true
+            return
+        }
+        if key == "retry-delay" { o.retry_delay_ms = ms } else { o.retry_max_ms = ms }
+    } else if key == "max-redirs" {
+        // -1 is no limit; any other negative number is refused.
+        o.max_redirs = integer(value)
+        if o.max_redirs < -1 {
+            o.problem = "option {spell}: expected a proper numerical parameter"
+            o.hint = true
+        }
+    } else if key == "expect100-timeout" {
+        o.expect_ms = milliseconds(value)
+        if o.expect_ms < 0 {
+            o.problem = "option {spell}: expected a proper numerical parameter"
+            o.hint = true
+        }
+    }
+}
+
+/// -C and -r (measured): whichever of them comes second is refused.
+fn resume_or_range(mut o: Options, key: str, spell: str, value: str) {
+    if key == "continue-at" && o.range != "" || key == "range" && o.resume_given {
+        o.note = "--continue-at is mutually exclusive with --range"
+        o.problem = "option {spell}: is badly used here"
+        o.hint = true
+        return
+    }
+    if key == "range" {
+        if value == "" {
+            o.problem = "option {spell}: blank argument where content is expected"
+            o.hint = true
+            return
+        }
+        o.range = byte_range(value)
+    } else if value == "-" {
+        o.resume_auto = true
+        o.resume_at = 0
+        o.resume_given = true
+    } else {
+        let at = offset(value)
+        if at < 0 {
+            o.problem = "option {spell}: expected a proper numerical parameter"
+            o.hint = true
+            return
+        }
+        o.resume_auto = false
+        o.resume_at = at
+        o.resume_given = true
+    }
 }
 
 /// A -C offset: decimal digits only, no sign or blank, within a 64-bit
