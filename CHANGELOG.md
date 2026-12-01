@@ -57,6 +57,12 @@
   paths, mode 0750 less the umask, before any connection. A file that cannot
   be opened is curl's warning and exit 23 with the size of the first write;
   a directory that cannot be made stops the transfer before any request.
+- Pair `-o`, `-O` and `--no-remote-name` with several URLs in order, name the
+  rest with `--remote-name-all`, warn about extra output options, and stop at
+  the first failure with `--fail-early`; otherwise exit with the last URL's
+  status. One `-D` file, created before the first request, collects every
+  URL's header blocks; `-D %` is stderr. Report `urlnum` and `content_type`,
+  the final reply's type after a redirect (a deliberate difference).
 - Differ from curl on purpose in four places, each with curl's bytes kept as a
   pinned row: a 206 without Content-Range while resuming exits 33; `-r` with
   `-T` is refused as unsupported; a retry that would resend stdin exits 65; and
