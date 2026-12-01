@@ -97,7 +97,9 @@ compiled native binary and lupin.
 Rows live in case families, one file each under `tests/cases/`. A row either
 gets one literal reply on one connection, or follows a script: listeners on
 127.0.0.1:18780 and :18781 answer each request with the script's next step and
-record every request's bytes, listener and connection. Linux runs the actual
+record every request's bytes, listener and connection. Bytes a step sends after
+its reply go in the same write, and a request that later arrives on that
+connection is reported as a fixture error, not a client difference. Linux runs the actual
 pinned oracle, and `tools/capture-check` requires its fresh captures, one per
 family, to equal the committed `tests/captures/<family>.json` files byte for
 byte (`tools/capture-check --write` regenerates them after a fixture change). A
