@@ -4,7 +4,8 @@
 
 - `src/howl.lu`: entry point, invocation-named diagnostics, output ownership and
   initial write-out formatting. It contains no TLS or compression implementation.
-- `src/options/`: the first-light option subset and explicit not-yet refusals.
+- `src/options/`: one table of every option howl accepts (its long name, short letter and whether it takes a
+  value) with one handler per option, explicit not-yet refusals for the rest, and the command line as option groups.
   `Options` separates HEAD, header inclusion, fail policy, sink naming and the
   ordered custom field list. Later CLI expansion must preserve those distinctions.
 - `src/url/`: cleartext endpoint parsing, RFC dot-segment removal and measured
