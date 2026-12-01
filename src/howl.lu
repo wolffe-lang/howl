@@ -396,7 +396,9 @@ fn fetch(
     0
 }
 
-fn run(o: options.Options) -> int {
+/// One option group: its URLs in order, the first being number `first` on the
+/// whole command line (for %{urlnum}). Returns the exit status.
+fn run(o: options.Options, first: int) -> int {
     if o.action == "help" {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
@@ -439,7 +441,7 @@ fn run(o: options.Options) -> int {
     for given in o.urls {
         region transfer {
             // The nth -T goes to the nth URL.
-            let number = index
+            let slot = index
             let upload = if index < o.uploads.len then copy o.uploads[index] else ""
             index += 1
             var address = copy given
@@ -455,7 +457,7 @@ fn run(o: options.Options) -> int {
                 diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
                 return 3
             }
-            let file = output_for(o, address, number)
+            let file = output_for(o, address, slot)
             let named = file != "" && file != "-"
             // -C 0 is no resume; an upload cannot be resumed at all.
             let resuming = o.resume_auto || o.resume_at > 0
@@ -478,7 +480,7 @@ fn run(o: options.Options) -> int {
                 }
                 diagnostic(o, 23, "Failed writing received data to disk/application")
                 var none = http1.empty()
-                none.urlnum = number
+                none.urlnum = first + slot
                 if o.writeout != "" { writeout(o.writeout, none, address, "") }
                 if o.fail_early { return 23 }
                 result = 23
@@ -500,7 +502,7 @@ fn run(o: options.Options) -> int {
             let keep = if o.resume_auto then -1 else before
             var output = if resuming && named {
                 http1.resume_sink(file, keep)
-            } else if kind_for(o, number) == options.REMOTE && o.remote_header {
+            } else if kind_for(o, slot) == options.REMOTE && o.remote_header {
                 http1.header_sink(file)
             } else {
                 http1.sink(file)
@@ -559,7 +561,7 @@ fn run(o: options.Options) -> int {
                 r = http1.empty()
             }
             r.retries = done
-            r.urlnum = number
+            r.urlnum = first + slot
             if o.writeout != "" { writeout(o.writeout, r, address, output.path) }
             // Measured: the exit status is the last URL's, unless --fail-early
             // stops at the first that fails.
@@ -570,4 +572,14 @@ fn run(o: options.Options) -> int {
     result
 }
 
-fn main() -> int { run(options.parse(env_args())) }
+/// Each option group in order; the exit status is the last transfer's.
+fn run_all(groups: List[options.Options]) -> int {
+    var result = 0, first = 0
+    for o in groups {
+        result = run(o, first)
+        first += o.urls.len
+    }
+    result
+}
+
+fn main() -> int { run_all(options.groups(env_args())) }
