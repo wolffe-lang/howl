@@ -13,10 +13,10 @@ Measured against the oracle and not yet matched; no agreement row claims them:
   is assigned to the options follow-up.
 - Header and chunk-size lines over 64 KiB and header blocks over 256 KiB are
   refused with exit 1; the oracle's limits there are not measured yet.
-- A `-D` file that cannot be created: the oracle stops before any request
-  with exit 23, "Failed to open <file>" and then "Failed writing received
-  data to disk/application"; howl fails at the first header line with
-  "Failed writing body". Left for the `-D` rows of the multiple-URL work.
+- Connection reuse across URLs: when a reply allows it, the oracle sends the
+  next URL's request on the same connection (`%{num_connects}` 1, then 0);
+  howl opens a connection for every transfer. The measured row,
+  multi-two-urls-keepalive, is not in the multi-url family.
 
 The write-out surface is enumerated by tools/writeout-test --manifest and in
  docs/WRITEOUT.md. Deferred variables/directives are assigned to the options
