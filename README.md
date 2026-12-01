@@ -19,7 +19,8 @@ output file's size) and ranges with `-r`, form posts with `-d`, `--data-ascii`, 
 `--data-urlencode`, `-G` (the data as the query of a GET), `-J` (with `-O`, the file named by the
 reply's Content-Disposition), `--output-dir` and `--create-dirs`, several URLs with `-o`/`-O` paired in
 order, `--remote-name-all`, `--no-remote-name` and `--fail-early`, `-K`/`--config` files and the default
-`.curlrc`, option groups with `--next`/`-:`, `--url`, the `--no-` form of boolean options, uploads with `-T` (a
+`.curlrc`, option groups with `--next`/`-:`, `--url`, the `--no-` form of boolean options, URL and `-T` globbing
+(`{a,b}`, `[1-3]`, `#N` in `-o`, `-g`), uploads with `-T` (a
 file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
