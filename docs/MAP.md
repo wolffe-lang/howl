@@ -20,7 +20,10 @@
   responses, content-length/chunked/EOF body framing and typed failures.
   `Result` carries counters, never a body. Each network body read and output
   write lives in a short scratch region. Only scalar counters cross that region;
-  a payload-carrying error is constructed after leaving it.
+  a payload-carrying error is constructed after leaving it. Connections go
+  through std.net's `Socket`; one a reply leaves open waits in a pool, keyed
+  by the URL's host spelling and port, for the next request in the whole
+  command line, and the pool is closed at exit.
 - `tests/fixture.py`: raw-socket loopback servers and the row harness. A plain
   row gets one literal reply on one connection; a scripted row is served by
   listeners on 127.0.0.1:18780 and :18781 that share one ordered script and
