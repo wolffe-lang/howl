@@ -2,7 +2,8 @@
 
 The first light implemented fourteen scalars and seven literal/control forms;
 `-L` adds `url_effective`, `redirect_url` and `num_redirects`, `-e` adds
-`referer`, and `--retry` adds `num_retries`. Every remaining
+`referer`, `--retry` adds `num_retries`, and several URLs add `urlnum` and
+`content_type`. Every remaining
 entry in the M1 contract belongs to the options follow-up and is refused by name with exit 2 before a connection. It is not replaced by an
 empty string, zero, or invented metadata. Unknown variables use the same explicit
 not-yet refusal until the complete option/format grammar arrives.
@@ -19,7 +20,7 @@ own-behavior refusal rows, not supposed curl-agreement rows.
 | `response_code` | Implemented | `writeout-response_code-*` |
 | `http_version` | Implemented | `writeout-http_version-*` |
 | `method` | Implemented | `writeout-method-*` |
-| `content_type` | Not-yet: options follow-up | `writeout-not-yet-content_type` |
+| `content_type` | Implemented | `writeout-content_type-*` |
 | `filename_effective` | Implemented | `writeout-filename_effective-*` |
 | `url_effective` | Implemented | `writeout-url_effective-*` |
 | `url` | Implemented | `writeout-url-*` |
@@ -31,7 +32,7 @@ own-behavior refusal rows, not supposed curl-agreement rows.
 | `num_redirects` | Implemented | `writeout-num_redirects-*` |
 | `num_retries` | Implemented | `writeout-num_retries-*` |
 | `conn_id` | Not-yet: options follow-up | `writeout-not-yet-conn_id` |
-| `urlnum` | Not-yet: options follow-up | `writeout-not-yet-urlnum` |
+| `urlnum` | Implemented | `writeout-urlnum-*` |
 | `xfer_id` | Not-yet: options follow-up | `writeout-not-yet-xfer_id` |
 | `size_download` | Implemented | `writeout-size_download-*` |
 | `size_upload` | Implemented (no upload support) | `writeout-size_upload-*` |
