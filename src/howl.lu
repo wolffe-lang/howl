@@ -41,6 +41,8 @@ fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "url_effective" { return copy r.effective }
     if key == "referer" { return copy r.referer }
     if key == "num_retries" { return "{r.retries}" }
+    if key == "content_type" { return copy r.content_type }
+    if key == "urlnum" { return "{r.urlnum}" }
     if key == "redirect_url" { return copy r.redirect }
     if key == "num_redirects" { return "{r.redirects}" }
     if key == "scheme" || key == "url.scheme" || key == "urle.scheme" { return "http" }
@@ -116,13 +118,27 @@ fn resume_offset(o: options.Options, file: str) -> int {
     fs_size(file) else 0
 }
 
-/// The file a URL's body is written to, "" for stdout: the remote name with
-/// -O, else the -o file, under --output-dir (measured: joined with "/" as
-/// given, so an absolute or "../" name stays relative to it; "-" is stdout).
-/// Every later rule for naming output (pairing with several URLs, a glob's #N)
-/// belongs here.
-fn output_for(o: options.Options, address: str) -> str {
-    let name = if o.remote then url.remote_name(address) else copy o.output
+/// The output entry kind of the URL at `index` (measured): the nth -o, -O or
+/// --no-remote-name pairs with the nth URL; a URL past them is named from its
+/// URL with --remote-name-all, else written to stdout.
+fn kind_for(o: options.Options, index: int) -> int {
+    if index < o.kinds.len { return o.kinds[index] }
+    if o.remote_all then options.REMOTE else options.STDOUT
+}
+
+/// The file the body of the URL at `index` is written to, "" for stdout: the
+/// remote name or the -o file its entry gives, under --output-dir (measured:
+/// joined with "/" as given, so an absolute or "../" name stays relative to it;
+/// "-" is stdout). Every later rule for naming output (a glob's #N) belongs here.
+fn output_for(o: options.Options, address: str, index: int) -> str {
+    let kind = kind_for(o, index)
+    let name = if kind == options.REMOTE {
+        url.remote_name(address)
+    } else if kind == options.FILE {
+        copy o.outputs[index]
+    } else {
+        ""
+    }
     if name == "" || name == "-" { return name }
     http1.join(o.output_dir, name)
 }
@@ -412,10 +428,18 @@ fn run(o: options.Options) -> int {
         eprint("{options.program()}: try '{options.program()} --help' for more information")
         return 2
     }
+    if o.kinds.len > o.urls.len && !o.silent {
+        options.warn("Got more output options than URLs")
+    }
+    // Measured: one -D file collects every URL's header blocks; it is created
+    // before the first request and truncated once.
+    var dump = if o.dump == "" then http1.no_sink() else http1.dump_sink(o.dump)
+    defer http1.close_sink(mut dump)
     var result = 0, index = 0
     for given in o.urls {
         region transfer {
             // The nth -T goes to the nth URL.
+            let number = index
             let upload = if index < o.uploads.len then copy o.uploads[index] else ""
             index += 1
             var address = copy given
@@ -431,7 +455,7 @@ fn run(o: options.Options) -> int {
                 diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
                 return 3
             }
-            let file = output_for(o, address)
+            let file = output_for(o, address, number)
             let named = file != "" && file != "-"
             // -C 0 is no resume; an upload cannot be resumed at all.
             let resuming = o.resume_auto || o.resume_at > 0
@@ -453,9 +477,21 @@ fn run(o: options.Options) -> int {
                     eprint("{options.program()}: Error creating directory {unmade}")
                 }
                 diagnostic(o, 23, "Failed writing received data to disk/application")
-                if o.writeout != "" { writeout(o.writeout, http1.empty(), address, "") }
+                var none = http1.empty()
+                none.urlnum = number
+                if o.writeout != "" { writeout(o.writeout, none, address, "") }
+                if o.fail_early { return 23 }
                 result = 23
                 continue
+            }
+            // Measured: a -D file that cannot be created stops before any request,
+            // for this URL and every later one.
+            if !http1.open_dump(mut dump) {
+                if !o.silent || o.show_error {
+                    eprint("{options.program()}: Failed to open {o.dump}")
+                }
+                diagnostic(o, 23, "Failed writing received data to disk/application")
+                return 23
             }
             // A resumed file is appended to; on a retry -C - continues from
             // what it holds, while -C N is cut back to its size before.
@@ -464,7 +500,7 @@ fn run(o: options.Options) -> int {
             let keep = if o.resume_auto then -1 else before
             var output = if resuming && named {
                 http1.resume_sink(file, keep)
-            } else if o.remote && o.remote_header {
+            } else if kind_for(o, number) == options.REMOTE && o.remote_header {
                 http1.header_sink(file)
             } else {
                 http1.sink(file)
@@ -473,8 +509,6 @@ fn run(o: options.Options) -> int {
             output.body = true
             output.loud = !o.silent
             defer http1.close_sink(mut output)
-            var dump = if o.dump == "" then http1.no_sink() else http1.sink(o.dump)
-            defer http1.close_sink(mut dump)
             var r = http1.empty()
             let began = time.monotonic_ns()
             var code = 0, done = 0
@@ -525,7 +559,11 @@ fn run(o: options.Options) -> int {
                 r = http1.empty()
             }
             r.retries = done
+            r.urlnum = number
             if o.writeout != "" { writeout(o.writeout, r, address, output.path) }
+            // Measured: the exit status is the last URL's, unless --fail-early
+            // stops at the first that fails.
+            if o.fail_early && code != 0 { return code }
             result = code
         }
     }

@@ -5,8 +5,13 @@ pub struct Options {
     urls: List[str],
     headers: List[str],
     agent: str,
-    output: str,
-    remote: bool,
+    /// One entry per -o, -O and --no-remote-name, in the order given; the nth
+    /// pairs with the nth URL. `outputs` holds the -o name and `kinds` the
+    /// entry's kind: FILE, REMOTE or STDOUT.
+    outputs: List[str],
+    kinds: List[int],
+    /// --remote-name-all: a URL with no entry is named from its URL.
+    remote_all: bool,
     head: bool,
     include: bool,
     fail: bool,
@@ -72,7 +77,18 @@ pub struct Options {
     output_dir: str,
     /// --create-dirs: make the missing directories of the output and -D paths.
     create_dirs: bool,
+    /// --fail-early: stop at the first URL that fails.
+    fail_early: bool,
 }
+
+/// An output entry from -o: the file it names.
+pub const FILE: int = 0
+
+/// An output entry from -O: the name the URL gives.
+pub const REMOTE: int = 1
+
+/// An output entry from --no-remote-name, or no entry: stdout.
+pub const STDOUT: int = 2
 
 /// The invocation basename, deliberately unlike curl's fixed diagnostic name.
 pub fn program() -> str {
@@ -84,7 +100,7 @@ pub fn program() -> str {
 
 fn writeout_supported(key: str) -> bool {
     match key {
-        "http_code" | "response_code" | "http_version" | "method" | "size_download" | "size_upload" | "size_header" | "num_headers" | "num_connects" | "filename_effective" | "url" | "scheme" | "url.scheme" | "urle.scheme" | "stderr" | "stdout" | "url_effective" | "redirect_url" | "num_redirects" | "referer" | "num_retries" =>
+        "http_code" | "response_code" | "http_version" | "method" | "size_download" | "size_upload" | "size_header" | "num_headers" | "num_connects" | "filename_effective" | "url" | "scheme" | "url.scheme" | "urle.scheme" | "stderr" | "stdout" | "url_effective" | "redirect_url" | "num_redirects" | "referer" | "num_retries" | "content_type" | "urlnum" =>
             true,
         _ => false,
     }
@@ -127,8 +143,9 @@ pub fn parse(args: List[str]) -> Options {
         urls: List[str](),
         headers: List[str](),
         agent: "howl/0.1.0",
-        output: "",
-        remote: false,
+        outputs: List[str](),
+        kinds: List[int](),
+        remote_all: false,
         head: false,
         include: false,
         fail: false,
@@ -167,6 +184,7 @@ pub fn parse(args: List[str]) -> Options {
         remote_header: false,
         output_dir: "",
         create_dirs: false,
+        fail_early: false,
     }
     var i = 0, operands = false
     while i < args.len {
@@ -189,6 +207,14 @@ pub fn parse(args: List[str]) -> Options {
         if arg == "--retry-all-errors" { o.retry_all = true; continue }
         if arg == "--retry-connrefused" { o.retry_connrefused = true; continue }
         if arg == "--create-dirs" { o.create_dirs = true; continue }
+        if arg == "--fail-early" { o.fail_early = true; continue }
+        if arg == "--remote-name-all" { o.remote_all = true; continue }
+        if arg == "--no-remote-name-all" { o.remote_all = false; continue }
+        if arg == "--no-remote-name" {
+            (mut o.outputs).push("")
+            (mut o.kinds).push(STDOUT)
+            continue
+        }
         if arg == "--data-ascii" ||
             arg == "--data-binary" ||
             arg == "--data-raw" ||
@@ -295,7 +321,8 @@ pub fn parse(args: List[str]) -> Options {
             } else if k == "L" {
                 o.location = true
             } else if k == "O" {
-                o.remote = true
+                (mut o.outputs).push("")
+                (mut o.kinds).push(REMOTE)
             } else if k == "J" {
                 o.remote_header = true
             } else if k == "V" {
@@ -326,8 +353,8 @@ pub fn parse(args: List[str]) -> Options {
                     return o
                 }
                 if k == "o" {
-                    o.output = copy value
-                    o.remote = false
+                    (mut o.outputs).push(copy value)
+                    (mut o.kinds).push(FILE)
                 } else if k == "H" {
                     (mut o.headers).push(copy value)
                 } else if k == "A" {
