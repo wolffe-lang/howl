@@ -572,12 +572,23 @@ fn run(o: options.Options, first: int) -> int {
     result
 }
 
-/// Each option group in order; the exit status is the last transfer's.
+/// Each option group in order; the exit status is the last transfer's. A
+/// refusal or a help or version request ends the command before any transfer
+/// (parsing stopped at the group holding it).
 fn run_all(groups: List[options.Options]) -> int {
+    for o in groups { if o.action != "" || o.problem != "" { return run(o, 0) } }
     var result = 0, first = 0
     for o in groups {
+        // Measured: a last group with no URL fails after the groups before it ran.
+        if o.urls.len == 0 && groups.len > 1 {
+            let name = options.program()
+            diagnostic(o, 2, "no URL specified")
+            eprint("{name}: try '{name} --help' or '{name} --manual' for more information")
+            return 2
+        }
         result = run(o, first)
         first += o.urls.len
+        if o.fail_early && result != 0 { return result }
     }
     result
 }
