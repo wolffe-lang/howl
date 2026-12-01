@@ -17,10 +17,6 @@ Measured against the oracle and not yet matched; no agreement row claims them:
   (cfg:1)`, in a -K file and in the default file alike, as such options are
   on the command line; curl applies it (and only notes a name it does not
   know in the default file).
-- Connection reuse across URLs: when a reply allows it, the oracle sends the
-  next URL's request on the same connection (`%{num_connects}` 1, then 0);
-  howl opens a connection for every transfer. The measured row,
-  multi-two-urls-keepalive, is not in the multi-url family.
 
 The write-out surface is enumerated by tools/writeout-test --manifest and in
  docs/WRITEOUT.md. Deferred variables/directives are assigned to the options
