@@ -23,7 +23,7 @@ def cases():
  return rows
 
 # Literal responses, never repaired by the fixture. Folded headers have only a
-# body/exit row: their unfolded -i presentation is listed in tests/not-yet.txt.
+# body/exit row here; the fields family compares their unfolded -i presentation.
 _OK=b'HTTP/1.1 200 OK\r\n';_TE=_OK+b'Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n'
 FRAMING={
  'length-letters':_OK+b'Content-Length: abc\r\nConnection: close\r\n\r\nOK',
