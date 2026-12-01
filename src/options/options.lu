@@ -138,8 +138,9 @@ fn writeout_problem(format: str) -> str {
 
 /// Parse bundled short flags and attached/detached option arguments.
 /// Unsupported milestone options become a named problem, never a silent no-op.
-pub fn parse(args: List[str]) -> Options {
-    var o = Options {
+/// A group with no options given yet.
+fn fresh() -> Options {
+    Options {
         urls: List[str](),
         headers: List[str](),
         agent: "howl/0.1.0",
@@ -186,68 +187,12 @@ pub fn parse(args: List[str]) -> Options {
         create_dirs: false,
         fail_early: false,
     }
-    let t = table()
-    var i = 0, operands = false
-    while i < args.len {
-        let arg = args[i]
-        i += 1
-        if operands || !arg.starts_with("-") || arg == "-" {
-            (mut o.urls).push(copy arg)
-            continue
-        }
-        if arg == "--" { operands = true; continue }
-        // Only the whole argument -q; as a bundled letter it is not yet supported.
-        if arg == "-q" { continue }
-        if arg.starts_with("--") {
-            let n = by_name(t, arg[2..])
-            if n < 0 {
-                o.problem = "not yet implemented: {arg}"
-                return o
-            }
-            // An option with a short letter is named by it in diagnostics.
-            let spell = if t[n].short == "" then copy arg else "-{t[n].short}"
-            var value = ""
-            if t[n].value {
-                if i >= args.len {
-                    o.problem = "option {spell}: requires parameter"
-                    o.hint = true
-                    return o
-                }
-                value = copy args[i]
-                i += 1
-            }
-            apply(mut o, t[n].key, spell, value)
-            if o.problem != "" { return o }
-            continue
-        }
-        // Bundled short letters; a value is the rest of the argument or the next one.
-        var at = 1
-        while at < arg.len {
-            let k = arg[at..at + 1]
-            at += 1
-            let n = by_short(t, k)
-            if n < 0 {
-                o.problem = "not yet implemented: -{k}"
-                return o
-            }
-            var value = ""
-            if t[n].value {
-                if at < arg.len {
-                    value = copy arg[at..]
-                    at = arg.len
-                } else if i < args.len {
-                    value = copy args[i]
-                    i += 1
-                } else {
-                    o.problem = "option -{k}: requires parameter"
-                    o.hint = true
-                    return o
-                }
-            }
-            apply(mut o, t[n].key, "-{k}", value)
-            if o.problem != "" { return o }
-        }
-    }
+}
+
+/// The checks made once a group's options are all read; a refusal is left in
+/// `o.problem`.
+fn finish(mut o: Options) {
+    if o.problem != "" { return }
     if o.writeout != "" { o.problem = writeout_problem(o.writeout) }
     if o.problem == "" && o.posting && !o.get && o.head {
         o.problem = "You can only select one HTTP request method! You asked for both POST (-d, --data) and HEAD (-I, --head)."
@@ -270,15 +215,392 @@ pub fn parse(args: List[str]) -> Options {
         o.problem = "You can only select one HTTP request method! You asked for both PUT (-T, --upload-file) and POST (-d, --data)."
         o.warning = true
     }
-    o
 }
 
-/// The command line as option groups, each with its own options and URLs. One
-/// group for now; `--next` and a config file's `next` will start another.
+/// The command line as option groups, each with its own options and URLs:
+/// the default config file first, then every argument in order, `-K` files
+/// read in place, `--next` (or a file's `next`) starting a new group. Parsing
+/// stops at the first refusal, whose group is then the last one.
 pub fn groups(args: List[str]) -> List[Options] {
-    var g = List[Options]()
-    (mut g).push(parse(args))
-    g
+    let t = table()
+    var done = List[Options]()
+    var o = fresh()
+    // Measured: -q or --disable turns the default file off only as the very first argument.
+    if args.len == 0 || args[0] != "-q" && args[0] != "--disable" {
+        if !default_config(t, mut o, mut done) { return close(take o, take done) }
+    }
+    var i = 0, operands = false
+    while i < args.len {
+        let arg = args[i]
+        i += 1
+        if operands || !arg.starts_with("-") || arg == "-" {
+            (mut o.urls).push(copy arg)
+            continue
+        }
+        if arg == "--" { operands = true; continue }
+        if arg.starts_with("--") {
+            var n = by_name(t, arg[2..])
+            if n < 0 {
+                // The --no- form of a boolean option turns it off.
+                if arg.starts_with("--no-") && negate(mut o, t, arg[5..]) { continue }
+                o.problem = "not yet implemented: {arg}"
+                return close(take o, take done)
+            }
+            // An option with a short letter is named by it in diagnostics.
+            let spell = if t[n].short == "" then copy arg else "-{t[n].short}"
+            var value = ""
+            if t[n].value {
+                if i >= args.len {
+                    o.problem = "option {spell}: requires parameter"
+                    o.hint = true
+                    return close(take o, take done)
+                }
+                value = copy args[i]
+                i += 1
+            }
+            if !act(t, t[n].key, spell, value, mut o, mut done) { return close(take o, take done) }
+            continue
+        }
+        // Bundled short letters; a value is the rest of the argument or the next one.
+        var at = 1
+        while at < arg.len {
+            let k = arg[at..at + 1]
+            at += 1
+            let n = by_short(t, k)
+            if n < 0 {
+                o.problem = "not yet implemented: -{k}"
+                return close(take o, take done)
+            }
+            var value = ""
+            if t[n].value {
+                if at < arg.len {
+                    value = copy arg[at..]
+                    at = arg.len
+                } else if i < args.len {
+                    value = copy args[i]
+                    i += 1
+                } else {
+                    o.problem = "option -{k}: requires parameter"
+                    o.hint = true
+                    return close(take o, take done)
+                }
+            }
+            if !act(t, t[n].key, "-{k}", value, mut o, mut done) { return close(take o, take done) }
+        }
+    }
+    close(take o, take done)
+}
+
+/// The last group, checked, added to the others; then the options that reach
+/// every group wherever they are given (measured: --fail-early and -s; -S is
+/// global by the manual).
+fn close(take last: Options, take before: List[Options]) -> List[Options] {
+    var o = last
+    var done = before
+    finish(mut o)
+    (mut done).push(o)
+    var early = false, quiet = false, shown = false
+    for g in done {
+        early = early || g.fail_early
+        quiet = quiet || g.silent
+        shown = shown || g.show_error
+    }
+    for k in 0..done.len {
+        if early { done[k].fail_early = true }
+        if quiet { done[k].silent = true }
+        if shown { done[k].show_error = true }
+    }
+    done
+}
+
+/// One option from the command line or a config file: `config` reads a file in
+/// place, `next` starts a group (measured: refused when the group has no URL),
+/// `url` adds a URL, and the rest go to apply. False when a refusal stops the
+/// command, left in `o`.
+fn act(
+    t: List[Spec],
+    key: str,
+    spell: str,
+    value: str,
+    mut o: Options,
+    mut done: List[Options],
+) -> bool {
+    if key == "config" { return config_file(t, value, mut o, mut done) }
+    if key == "next" {
+        if o.urls.len == 0 {
+            o.note = "missing URL before --next"
+            o.problem = "option --next: is badly used here"
+            o.hint = true
+            return false
+        }
+        finish(mut o)
+        if o.problem != "" { return false }
+        (mut done).push(o)
+        o = fresh()
+        return true
+    }
+    if key == "url" {
+        (mut o.urls).push(copy value)
+        return true
+    }
+    apply(mut o, key, spell, value)
+    o.problem == ""
+}
+
+/// Turn off the boolean option `name` (its --no- form): false when it is not one.
+fn negate(mut o: Options, t: List[Spec], name: str) -> bool {
+    let n = by_name(t, name)
+    if n < 0 || t[n].value { return false }
+    match t[n].key {
+        "include" => { o.include = false },
+        "silent" => { o.silent = false },
+        "show-error" => { o.show_error = false },
+        "fail" => { o.fail = false },
+        "fail-early" => { o.fail_early = false },
+        "location" => { o.location = false },
+        "head" => { o.head = false },
+        "get" => { o.get = false },
+        "remote-header-name" => { o.remote_header = false },
+        "create-dirs" => { o.create_dirs = false },
+        "retry-all-errors" => { o.retry_all = false },
+        "retry-connrefused" => { o.retry_connrefused = false },
+        "post301" => { o.post301 = false },
+        "post302" => { o.post302 = false },
+        "post303" => { o.post303 = false },
+        _ => { return false },
+    }
+    true
+}
+
+/// A file's text, and whether it could be read; "-" is stdin.
+struct Text {
+    found: bool,
+    text: str,
+}
+
+fn file_text(path: str) -> Text {
+    var fd = 0
+    if path != "-" {
+        fd = fs_open(path) else |_| { return Text { found: false, text: "" } }
+    }
+    var out = List[byte](), done = false
+    while !done {
+        let chunk = fs_read_chunk(fd, 65536) else |e| match e {
+            eof => { done = true; List[byte]() },
+            _ => { done = true; List[byte]() },
+        }
+        if chunk.len == 0 { done = true }
+        for b in chunk { (mut out).push(b) }
+    }
+    if path != "-" { fs_close(fd) else |_| {} }
+    Text { found: true, text: str_from_utf8(out) else "" }
+}
+
+/// The default config file (measured): $CURL_HOME/.curlrc, else
+/// $XDG_CONFIG_HOME/curlrc, else $HOME/.curlrc. An unset or empty variable is
+/// skipped, and so is a directory where the file would be; only the first file
+/// found is read, and an option in it curl does not know is only noted.
+fn default_config(t: List[Spec], mut o: Options, mut done: List[Options]) -> bool {
+    let places = ["CURL_HOME", "XDG_CONFIG_HOME", "HOME"]
+    let names = [".curlrc", "curlrc", ".curlrc"]
+    for k in 0..3 {
+        let base = env_get(places[k]) else ""
+        if base == "" { continue }
+        let path = "{base}/{names[k]}"
+        if fs_is_dir(path) { continue }
+        let read = file_text(path)
+        if read.found { return read_config(t, read.text, path, true, mut o, mut done) }
+    }
+    true
+}
+
+/// A -K file, or stdin for "-" (measured: a directory is silently nothing; a
+/// file that cannot be read is exit 26).
+fn config_file(t: List[Spec], path: str, mut o: Options, mut done: List[Options]) -> bool {
+    if path != "-" && fs_is_dir(path) { return true }
+    let read = file_text(path)
+    if !read.found {
+        o.note = "cannot read config from '{path}'"
+        o.problem = "option -K: error encountered when reading a file"
+        o.code = 26
+        o.hint = true
+        return false
+    }
+    read_config(t, read.text, path, false, mut o, mut done)
+}
+
+/// Every line of a config file's text, applied in order; `file` is the name
+/// diagnostics print. Decided: a line is numbered by its physical position
+/// (the oracle counts option lines only).
+fn read_config(
+    t: List[Spec],
+    text: str,
+    file: str,
+    home: bool,
+    mut o: Options,
+    mut done: List[Options],
+) -> bool {
+    var at = 0, n = 0
+    while at < text.len {
+        let rest = text[at..]
+        let end = rest.find("\n") else rest.len
+        var line = copy rest[0..end]
+        at += end + 1
+        n += 1
+        if line.ends_with("\r") { line = copy line[0..line.len - 1] }
+        if !config_line(t, line, "{file}:{n}", home, mut o, mut done) { return false }
+    }
+    true
+}
+
+fn space(b: byte) -> bool { b == 32 as byte || b == 9 as byte }
+
+/// An option's argument on a config line from byte `v`: quoted, with the
+/// measured escapes (\t \n \r \v; any other backslash keeps the next byte) to
+/// the closing quote or the line's end, the rest ignored; else to the next blank.
+struct Arg {
+    given: bool,
+    text: str,
+    loose: bool,
+}
+
+fn config_arg(line: str, v: int) -> Arg {
+    let b = line.bytes()
+    if v >= b.len { return Arg { given: false, text: "", loose: false } }
+    if b[v] == 34 as byte {
+        var out = List[byte](), i = v + 1
+        while i < b.len && b[i] != 34 as byte {
+            var c = b[i]
+            if c == 92 as byte && i + 1 < b.len {
+                i += 1
+                c = b[i]
+                if c == 116 as byte {
+                    c = 9 as byte
+                } else if c == 110 as byte {
+                    c = 10 as byte
+                } else if c == 114 as byte {
+                    c = 13 as byte
+                } else if c == 118 as byte {
+                    c = 11 as byte
+                }
+            }
+            (mut out).push(c)
+            i += 1
+        }
+        return Arg { given: true, text: str_from_utf8(out) else "", loose: false }
+    }
+    var e = v
+    while e < b.len && !space(b[e]) { e += 1 }
+    var k = e
+    while k < b.len && space(b[k]) { k += 1 }
+    Arg { given: true, text: copy line[v..e], loose: k < b.len }
+}
+
+/// One config line, measured: blank lines and "#" comments, indented ones
+/// too, are skipped; the name runs from the line's start to a
+/// blank, "=" or ":" (an indented option's name is empty, and unknown); a
+/// name without dashes is a long option and is followed by blanks, "=" and
+/// ":", while "--name" and "-x" take only blanks before their argument.
+fn config_line(
+    t: List[Spec],
+    line: str,
+    place: str,
+    home: bool,
+    mut o: Options,
+    mut done: List[Options],
+) -> bool {
+    let b = line.bytes()
+    var i = 0
+    while i < b.len && space(b[i]) { i += 1 }
+    if i == b.len || b[i] == 35 as byte { return true }
+    var e = 0
+    while e < b.len && !space(b[e]) && b[e] != 61 as byte && b[e] != 58 as byte { e += 1 }
+    let name = copy line[0..e]
+    let dashed = name.starts_with("-")
+    var v = e
+    while v < b.len && (space(b[v]) || !dashed && (b[v] == 61 as byte || b[v] == 58 as byte)) {
+        v += 1
+    }
+    if dashed && !name.starts_with("--") {
+        let letters = name[1..]
+        var at = 0
+        while at < letters.len {
+            let k = letters[at..at + 1]
+            at += 1
+            let n = by_short(t, k)
+            if n < 0 {
+                if curl_shorts().contains(k) {
+                    o.problem = "not yet implemented: -{k} ({place})"
+                    return false
+                }
+                return unknown(place, name, home, mut o)
+            }
+            var value = ""
+            if t[n].value {
+                if at < letters.len {
+                    value = copy letters[at..]
+                    at = letters.len
+                } else {
+                    let a = config_arg(line, v)
+                    if !a.given { return missing(place, name, mut o) }
+                    if a.loose { loose(place, name, o) }
+                    value = copy a.text
+                }
+            }
+            if !act(t, t[n].key, "-{k}", value, mut o, mut done) { return false }
+        }
+        return true
+    }
+    let long = if dashed then copy name[2..] else copy name
+    let n = by_name(t, long)
+    if n < 0 {
+        if long.starts_with("no-") && negate(mut o, t, long[3..]) { return true }
+        if curl_knows(long) {
+            o.problem = "not yet implemented: --{long} ({place})"
+            return false
+        }
+        return unknown(place, name, home, mut o)
+    }
+    var value = ""
+    if t[n].value {
+        let a = config_arg(line, v)
+        if !a.given { return missing(place, name, mut o) }
+        if a.loose { loose(place, long, o) }
+        value = copy a.text
+    }
+    let spell = if t[n].short == "" then "--{long}" else "-{t[n].short}"
+    act(t, t[n].key, spell, value, mut o, mut done)
+}
+
+/// A name curl does not know (measured): a refusal in a -K file, only a note
+/// in the default file.
+fn unknown(place: str, name: str, home: bool, mut o: Options) -> bool {
+    let what = "{place} config file option '{name}' is unknown"
+    if home {
+        wrapped("{program()}: ", what)
+        return true
+    }
+    o.note = copy what
+    o.problem = "option -K: found an unknown config option"
+    o.hint = true
+    false
+}
+
+/// An option without its argument (measured).
+fn missing(place: str, name: str, mut o: Options) -> bool {
+    o.note = "{place} config file option '{name}' requires parameter"
+    o.problem = "option -K: requires parameter"
+    o.hint = true
+    false
+}
+
+/// An unquoted argument followed by more text (measured), unless -s.
+fn loose(place: str, name: str, o: Options) {
+    if o.silent { return }
+    let bare = if name.starts_with("--") then name[2..] else name
+    warn(
+        "{place} Option '{bare}' uses argument with unquoted whitespace. This may cause side-effects. Consider double quotes.",
+    )
 }
 
 /// One option: the name it is spelled with after "--", the handler key every
@@ -304,8 +626,11 @@ pub fn table() -> List[Spec] {
         spec("help", "help", "h", false),
         spec("manual", "help", "", false),
         spec("version", "version", "V", false),
+        spec("config", "config", "K", true),
+        spec("next", "next", ":", false),
+        spec("url", "url", "", true),
         spec("http1.1", "nothing", "", false),
-        spec("disable", "nothing", "", false),
+        spec("disable", "nothing", "q", false),
         spec("no-progress-meter", "nothing", "", false),
         spec("silent", "silent", "s", false),
         spec("show-error", "show-error", "S", false),
@@ -595,16 +920,20 @@ fn duration(value: str) -> int {
 
 /// Print a warning as curl does: the text wrapped at 70 columns after the last
 /// space that fits, the space kept at the line end, each line after "Warning: ".
-pub fn warn(text: str) {
+pub fn warn(text: str) { wrapped("Warning: ", text) }
+
+/// Text in lines of at most 70 bytes, broken after the last space that fits,
+/// each line led by `prefix` (measured for warnings and config notes).
+fn wrapped(prefix: str, text: str) {
     var rest = copy text
     while rest.len > 70 {
         var cut = -1
         for i in 0..70 { if rest[i..i + 1] == " " { cut = i } }
         let end = if cut < 0 then 70 else cut + 1
-        eprint("Warning: {rest[0..end]}")
+        eprint("{prefix}{rest[0..end]}")
         rest = copy rest[end..]
     }
-    eprint("Warning: {rest}")
+    eprint("{prefix}{rest}")
 }
 
 /// The bytes of a file, or of stdin for "-". A failure names the option, with
@@ -712,3 +1041,55 @@ fn add_data(option: str, value: str, mut o: Options) {
     for b in piece { (mut o.data).push(b) }
     o.posting = true
 }
+
+/// Whether the pinned curl has option `name`, or its --no- form: its --help all
+/// output lists these. A config line naming one howl lacks is refused as not
+/// yet implemented; any other name is unknown, as curl reports it.
+fn curl_knows(name: str) -> bool {
+    let all = curl_names()
+    let bare = if name.starts_with("no-") then name[3..] else name
+    name != "" && (all.contains(" {name} ") || all.contains(" {bare} "))
+}
+
+fn curl_names() -> str {
+    " abstract-unix-socket alt-svc anyauth append aws-sigv4 basic ca-native cacert capath cert " +
+        "cert-status cert-type ciphers compressed compressed-ssh config connect-timeout connect-to " +
+        "continue-at cookie cookie-jar create-dirs create-file-mode crlf crlfile curves data " +
+        "data-ascii data-binary data-raw data-urlencode delegation digest disable disable-eprt " +
+        "disable-epsv disallow-username-in-url dns-interface dns-ipv4-addr dns-ipv6-addr " +
+        "dns-servers doh-cert-status doh-insecure doh-url dump-ca-embed dump-header ech egd-file " +
+        "engine etag-compare etag-save expect100-timeout fail fail-early fail-with-body " +
+        "false-start follow form form-escape form-string ftp-account ftp-alternative-to-user " +
+        "ftp-create-dirs ftp-method ftp-pasv ftp-port ftp-pret ftp-skip-pasv-ip ftp-ssl-ccc " +
+        "ftp-ssl-ccc-mode ftp-ssl-control get globoff happy-eyeballs-timeout-ms haproxy-clientip " +
+        "haproxy-protocol head header help hostpubmd5 hostpubsha256 hsts http0.9 http1.0 http1.1 " +
+        "http2 http2-prior-knowledge http3 http3-only ignore-content-length insecure interface " +
+        "ip-tos ipv4 ipv6 json junk-session-cookies keepalive-cnt keepalive-time key key-type " +
+        "knownhosts krb libcurl limit-rate list-only local-port location location-trusted " +
+        "login-options mail-auth mail-from mail-rcpt mail-rcpt-allowfails manual max-filesize " +
+        "max-redirs max-time metalink mptcp negotiate netrc netrc-file netrc-optional next no-alpn " +
+        "no-buffer no-clobber no-keepalive no-npn no-progress-meter no-sessionid noproxy ntlm " +
+        "ntlm-wb oauth2-bearer out-null output output-dir parallel parallel-immediate parallel-max " +
+        "parallel-max-host pass path-as-is pinnedpubkey post301 post302 post303 preproxy " +
+        "progress-bar proto proto-default proto-redir proxy proxy-anyauth proxy-basic " +
+        "proxy-ca-native proxy-cacert proxy-capath proxy-cert proxy-cert-type proxy-ciphers " +
+        "proxy-crlfile proxy-digest proxy-header proxy-http2 proxy-http3 proxy-insecure proxy-key " +
+        "proxy-key-type proxy-negotiate proxy-ntlm proxy-pass proxy-pinnedpubkey " +
+        "proxy-service-name proxy-ssl-allow-beast proxy-ssl-auto-client-cert proxy-tls13-ciphers " +
+        "proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-tlsv1 proxy-user proxy1.0 " +
+        "proxytunnel pubkey quote random-file range rate raw referer remote-header-name " +
+        "remote-name remote-name-all remote-time remove-on-error request request-target resolve " +
+        "retry retry-all-errors retry-connrefused retry-delay retry-max-time sasl-authzid sasl-ir " +
+        "service-name show-error show-headers sigalgs silent skip-existing socks4 socks4a socks5 " +
+        "socks5-basic socks5-gssapi socks5-gssapi-nec socks5-gssapi-service socks5-hostname " +
+        "speed-limit speed-time ssl ssl-allow-beast ssl-auto-client-cert ssl-no-revoke ssl-reqd " +
+        "ssl-revoke-best-effort ssl-sessions sslv2 sslv3 stderr styled-output " +
+        "suppress-connect-headers tcp-fastopen tcp-nodelay telnet-option tftp-blksize " +
+        "tftp-no-options time-cond tls-earlydata tls-max tls13-ciphers tlsauthtype tlspassword " +
+        "tlsuser tlsv1 tlsv1.0 tlsv1.1 tlsv1.2 tlsv1.3 tr-encoding trace trace-ascii trace-config " +
+        "trace-ids trace-time unix-socket upload-file upload-flags url url-query use-ascii user " +
+        "user-agent variable verbose version vlan-priority write-out xattr "
+}
+
+/// The pinned curl's short option letters.
+fn curl_shorts() -> str { "#012346:ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvwxyz" }
