@@ -401,8 +401,8 @@ fn file_text(path: str) -> Text {
 /// skipped, and so is a directory where the file would be; only the first file
 /// found is read, and an option in it curl does not know is only noted.
 fn default_config(t: List[Spec], mut o: Options, mut done: List[Options]) -> bool {
-    let places = ["CURL_HOME", "XDG_CONFIG_HOME", "HOME"]
-    let names = [".curlrc", "curlrc", ".curlrc"]
+    let places = ["XDG_CONFIG_HOME", "CURL_HOME", "HOME"]
+    let names = ["curlrc", ".curlrc", ".curlrc"]
     for k in 0..3 {
         let base = env_get(places[k]) else ""
         if base == "" { continue }
