@@ -1,0 +1,352 @@
+//! URL globbing, measured against the pinned curl: brace lists and ranges,
+//! expanded lazily with the last set varying fastest, and the errors with a
+//! one-based position.
+
+/// One set: a brace list's members, or a range (numbers or letters) with its
+/// first and last values, step and zero-padding width; `name` is a named list's.
+pub struct Set {
+    list: List[str],
+    range: bool,
+    letters: bool,
+    first: int,
+    last: int,
+    step: int,
+    width: int,
+    name: str,
+}
+
+/// A parsed pattern: `pieces` are the literal text around the sets (one more
+/// than the sets). `error` is "" when it parsed, else the measured text, at
+/// one-based column `position`.
+pub struct Glob {
+    pieces: List[str],
+    sets: List[Set],
+    error: str,
+    position: int,
+}
+
+fn plain(text: str) -> Glob {
+    var g = Glob { pieces: List[str](), sets: List[Set](), error: "", position: 0 }
+    (mut g.pieces).push(copy text)
+    g
+}
+
+/// A pattern taken literally (-g): no sets.
+pub fn literal(text: str) -> Glob { plain(text) }
+
+fn failed(at: int, text: str) -> Glob {
+    var g = plain("")
+    g.error = copy text
+    g.position = at
+    g
+}
+
+fn digit(b: byte) -> bool { b as int >= 48 && b as int <= 57 }
+
+fn lower(b: byte) -> bool { b as int >= 97 && b as int <= 122 }
+
+fn upper(b: byte) -> bool { b as int >= 65 && b as int <= 90 }
+
+/// Parse `text` into literal pieces and sets.
+pub fn parse(text: str) -> Glob {
+    let b = text.bytes()
+    var g = Glob { pieces: List[str](), sets: List[Set](), error: "", position: 0 }
+    var piece = List[byte]()
+    var i = 0
+    while i < b.len {
+        let c = b[i]
+        if c == 92 as byte && i + 1 < b.len && is_meta(b[i + 1]) {
+            (mut piece).push(b[i + 1])
+            i += 2
+            continue
+        }
+        if c == 125 as byte || c == 93 as byte {
+            return failed(i + 1, "unmatched close brace/bracket")
+        }
+        if c == 123 as byte {
+            (mut g.pieces).push(str_from_utf8(piece) else "")
+            piece = List[byte]()
+            var end = 0
+            let set = brace(text, i, mut end, mut g)
+            if g.error != "" { return failed(g.position, g.error) }
+            (mut g.sets).push(set)
+            i = end + 1
+            continue
+        }
+        if c == 91 as byte {
+            // Measured: "[]" is literal.
+            if i + 1 < b.len && b[i + 1] == 93 as byte {
+                (mut piece).push(c)
+                (mut piece).push(b[i + 1])
+                i += 2
+                continue
+            }
+            (mut g.pieces).push(str_from_utf8(piece) else "")
+            piece = List[byte]()
+            var end = 0
+            let set = bracket(text, i, mut end, mut g)
+            if g.error != "" { return failed(g.position, g.error) }
+            (mut g.sets).push(set)
+            i = end + 1
+            continue
+        }
+        (mut piece).push(c)
+        i += 1
+    }
+    (mut g.pieces).push(str_from_utf8(piece) else "")
+    g
+}
+
+fn is_meta(b: byte) -> bool {
+    b == 123 as byte || b == 125 as byte || b == 91 as byte || b == 93 as byte || b == 44 as byte
+}
+
+fn no_set() -> Set {
+    Set {
+        list: List[str](),
+        range: false,
+        letters: false,
+        first: 0,
+        last: 0,
+        step: 1,
+        width: 0,
+        name: "",
+    }
+}
+
+/// A brace list from `{` at `at`; `end` is left at its `}`. Measured: a brace
+/// or bracket inside is "nested brace" at it; no `}` is "unmatched brace" one
+/// past the end; `{}` is "empty string within braces" at its `}`; `\,` is a
+/// comma; `{<n>` names the list, and a name used twice is refused at its `>`.
+fn brace(text: str, at: int, mut end: int, mut g: Glob) -> Set {
+    let b = text.bytes()
+    var set = no_set()
+    var i = at + 1
+    if i < b.len && b[i] == 60 as byte {
+        var k = i + 1
+        while k < b.len && b[k] != 62 as byte { k += 1 }
+        if k < b.len {
+            set.name = copy text[i + 1..k]
+            for s in g.sets {
+                if s.name != "" && s.name == set.name {
+                    g.error = "Duplicate glob name"
+                    g.position = k + 1
+                    return set
+                }
+            }
+            i = k + 1
+        }
+    }
+    var member = List[byte]()
+    while i < b.len {
+        let c = b[i]
+        if c == 92 as byte && i + 1 < b.len {
+            (mut member).push(b[i + 1])
+            i += 2
+            continue
+        }
+        if c == 123 as byte || c == 91 as byte {
+            g.error = "nested brace"
+            g.position = i + 1
+            return set
+        }
+        if c == 44 as byte {
+            (mut set.list).push(str_from_utf8(member) else "")
+            member = List[byte]()
+            i += 1
+            continue
+        }
+        if c == 125 as byte {
+            (mut set.list).push(str_from_utf8(member) else "")
+            if set.list.len == 1 && set.list[0] == "" {
+                g.error = "empty string within braces"
+                g.position = i + 1
+                return set
+            }
+            end = i
+            return set
+        }
+        (mut member).push(c)
+        i += 1
+    }
+    g.error = "unmatched brace"
+    g.position = b.len + 1
+    set
+}
+
+/// A decimal number at `at`, -1 when there is none and -2 when it does not
+/// fit; `next` is left after its digits.
+fn number(b: List[byte], at: int, mut next: int) -> int {
+    var i = at, n = 0
+    while i < b.len && digit(b[i]) {
+        let d = b[i] as int - 48
+        if n > (9223372036854775807 - d) / 10 {
+            next = i
+            return -2
+        }
+        n = n * 10 + d
+        i += 1
+    }
+    next = i
+    if i == at then -1 else n
+}
+
+/// A range from `[` at `at`; `end` is left at its `]`. Measured: a range must
+/// start with a digit or a letter ("bad range specification" at its first
+/// character otherwise); a malformed range is "bad range" at the character that
+/// breaks it (a letter range's at its first letter), and a reversed range, a
+/// zero step, a step longer than the range or letters of two kinds one past
+/// the `]`.
+fn bracket(text: str, at: int, mut end: int, mut g: Glob) -> Set {
+    let b = text.bytes()
+    var set = no_set()
+    set.range = true
+    let s = at + 1
+    if s >= b.len || !digit(b[s]) && !lower(b[s]) && !upper(b[s]) {
+        g.error = "bad range specification"
+        g.position = s + 1
+        return set
+    }
+    var i = s, given = false
+    if digit(b[s]) {
+        var next = 0
+        let first = number(b, s, mut next)
+        if first < 0 || next >= b.len || b[next] != 45 as byte {
+            g.error = "bad range"
+            g.position = next + 1
+            return set
+        }
+        let second_at = next + 1
+        let last = number(b, second_at, mut next)
+        if last < 0 {
+            g.error = "bad range"
+            g.position = if last == -2 then second_at + 1 else next + 1
+            return set
+        }
+        set.first = first
+        set.last = last
+        // Measured: the first bound's digits set the width when it starts with 0.
+        set.width = if b[s] == 48 as byte then second_at - 1 - s else 0
+        i = next
+    } else {
+        if s + 2 >= b.len || b[s + 1] != 45 as byte {
+            g.error = "bad range"
+            g.position = s + 1
+            return set
+        }
+        set.letters = true
+        set.first = b[s] as int
+        set.last = b[s + 2] as int
+        i = s + 3
+    }
+    if i < b.len && b[i] == 58 as byte {
+        var next = 0
+        let step = number(b, i + 1, mut next)
+        if step < 0 {
+            g.error = "bad range"
+            g.position = i + 2
+            return set
+        }
+        set.step = step
+        given = true
+        i = next
+    }
+    if i >= b.len || b[i] != 93 as byte {
+        g.error = "bad range"
+        g.position = i + 1
+        return set
+    }
+    end = i
+    let kinds = !set.letters ||
+        lower(set.first as byte) && lower(set.last as byte) ||
+        upper(set.first as byte) && upper(set.last as byte)
+    if !kinds ||
+        set.first > set.last ||
+        set.step == 0 ||
+        given && set.step > set.last - set.first && set.last > set.first {
+        g.error = "bad range"
+        g.position = i + 2
+    }
+    set
+}
+
+/// How many members a set has.
+pub fn count(s: Set) -> int {
+    if !s.range { return s.list.len }
+    (s.last - s.first) / s.step + 1
+}
+
+/// Member `k` of a set.
+pub fn member(s: Set, k: int) -> str {
+    if !s.range { return copy s.list[k] }
+    let v = s.first + k * s.step
+    if s.letters { return str_from_utf8([v as byte]) else "" }
+    var text = "{v}"
+    while text.len < s.width { text = "0{text}" }
+    text
+}
+
+/// The first position of every set (each at its first member).
+pub fn start(g: Glob) -> List[int] {
+    var at = List[int]()
+    for _s in g.sets { (mut at).push(0) }
+    at
+}
+
+/// The next position, the last set varying fastest; false after the last.
+pub fn advance(g: Glob, mut at: List[int]) -> bool {
+    var k = g.sets.len - 1
+    while k >= 0 {
+        at[k] += 1
+        if at[k] < count(g.sets[k]) { return true }
+        at[k] = 0
+        k -= 1
+    }
+    false
+}
+
+/// The text at a position.
+pub fn text(g: Glob, at: List[int]) -> str {
+    var out = copy g.pieces[0]
+    for k in 0..g.sets.len { out = "{out}{member(g.sets[k], at[k])}{g.pieces[k + 1]}" }
+    out
+}
+
+/// An output name with `#N` (the Nth set's member, N from 1) and `#<name>`
+/// replaced; any other `#` stays (measured: `#0` and `#3` past the sets, and
+/// the first `#` of `##1`).
+pub fn substitute(name: str, g: Glob, at: List[int]) -> str {
+    if g.sets.len == 0 { return copy name }
+    let b = name.bytes()
+    var out = "", i = 0
+    while i < b.len {
+        if b[i] == 35 as byte && i + 1 < b.len {
+            if b[i + 1] == 60 as byte {
+                var k = i + 2
+                while k < b.len && b[k] != 62 as byte { k += 1 }
+                if k < b.len {
+                    let label = name[i + 2..k]
+                    var hit = -1
+                    for n in 0..g.sets.len { if g.sets[n].name == label { hit = n } }
+                    if hit >= 0 {
+                        out = "{out}{member(g.sets[hit], at[hit])}"
+                        i = k + 1
+                        continue
+                    }
+                }
+            }
+            if digit(b[i + 1]) {
+                var next = 0
+                let n = number(b, i + 1, mut next)
+                if n >= 1 && n <= g.sets.len {
+                    out = "{out}{member(g.sets[n - 1], at[n - 1])}"
+                    i = next
+                    continue
+                }
+            }
+        }
+        out = "{out}{name[i..i + 1]}"
+        i += 1
+    }
+    out
+}
