@@ -865,6 +865,7 @@ pub fn transfer(
         let before = stats.uploaded
         let version = copy pool[at].version
         let kept = unpool(mut pool, at)
+        stats.connects += 1
         let gone = attempt(
             take kept,
             upload != "-",
