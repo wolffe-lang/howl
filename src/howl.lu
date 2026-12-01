@@ -299,6 +299,7 @@ fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
         referer: copy hop.referer,
         range: copy hop.range,
         offset: hop.offset,
+        expect: hop.expect,
     }
     if posted && !kept || put {
         next.body = false

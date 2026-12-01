@@ -107,6 +107,9 @@ pub struct Hop {
     range: str,
     /// The byte offset a resume continues from, 0 when not resuming.
     offset: int,
+    /// Whether a large body waits for a 100 reply; false for the request sent
+    /// again after a 417 on a kept connection.
+    expect: bool,
 }
 
 /// The first request for a URL given the -T name it uploads.
@@ -119,6 +122,7 @@ pub fn first(o: options.Options, upload: str) -> Hop {
         referer: copy o.referer,
         range: "",
         offset: 0,
+        expect: true,
     }
 }
 
@@ -677,7 +681,7 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
             out = "{out}Content-Type: application/x-www-form-urlencoded\r\n"
         }
     }
-    if size >= -1 && expect && large(size) { out = "{out}Expect: 100-continue\r\n" }
+    if size >= -1 && expect && hop.expect && large(size) { out = "{out}Expect: 100-continue\r\n" }
     "{out}\r\n"
 }
 
@@ -813,6 +817,8 @@ const KEEP: int = 1
 
 const STALE: int = 2
 
+const RESEND: int = 3
+
 /// Stream one cleartext request to output, with optional raw header duplication,
 /// on a kept connection to the same host and port when there is one, else on a
 /// new one. Measured: a kept connection that ends before any reply arrives had
@@ -899,9 +905,10 @@ pub fn transfer(
     )?
 }
 
-/// One connection's part of a transfer: the exchange, then the connection kept
-/// for a later request or closed. True when the connection was found closed
-/// before any reply (only when `stale` allows it).
+/// One connection's part of a transfer: the exchange, sent once more without
+/// Expect after a 417 on a kept connection (measured), then the connection
+/// kept for a later request or closed. True when the connection was found
+/// closed before any reply (only when `stale` allows it).
 fn attempt(
     take s: net.Socket,
     stale: bool,
@@ -919,19 +926,24 @@ fn attempt(
     var c = s
     var state = SPENT
     defer settle(mut pool, take c, endpoint, state)
-    state = converse(
-        mut c,
-        stale,
-        o,
-        endpoint,
-        hop,
-        follow,
-        source,
-        size,
-        mut output,
-        mut dump,
-        mut stats,
-    )?
+    var h = copy hop
+    loop {
+        state = converse(
+            mut c,
+            stale,
+            o,
+            endpoint,
+            h,
+            follow,
+            source,
+            size,
+            mut output,
+            mut dump,
+            mut stats,
+        )?
+        if state != RESEND { break }
+        h.expect = false
+    }
     state == STALE
 }
 
@@ -944,9 +956,9 @@ fn settle(mut pool: List[Kept], take s: net.Socket, endpoint: url.Endpoint, stat
     }
 }
 
-/// Read past a body that is not written (a followed redirect's), so the
-/// connection can carry the next request; false when it cannot be read to its
-/// end.
+/// Read past a body that is not written (a followed redirect's, a 417's), so
+/// the connection can carry the next request; false when it cannot be read
+/// to its end.
 fn discard(mut s: net.Socket, chunks: bool, sized: bool, length: int) -> bool {
     if chunks {
         loop {
@@ -1014,7 +1026,7 @@ fn converse(
     }
     var pending = false
     if size >= -1 {
-        if expects(o, size) { pending = answered(s, o.expect_ms)? }
+        if hop.expect && expects(o, size) { pending = answered(s, o.expect_ms)? }
         if !pending { send_body(mut s, o, source, size, mut stats)? }
     }
     var status = 0, length = -1, sized = false, chunks = false, ended = false
@@ -1148,6 +1160,11 @@ fn converse(
     // request's own Connection field does not matter.
     let open = !ended && !closing && (stats.version == "1.1" || stats.version == "1.0" && alive)
     let bodiless = o.head || status == 204 || status == 304
+    // Measured: a 417 to a body held back for Expect, on a connection left
+    // open, has the request sent again there without Expect.
+    if pending && status == 417 && open && (bodiless || discard(mut s, chunks, sized, length)) {
+        return RESEND
+    }
     if o.fail && status >= 400 { return Rejected(status) }
     if follow && status >= 300 && status <= 399 && stats.location != "" {
         // Measured: a redirect's body is read past (up to 16 MiB tried) when
