@@ -319,7 +319,7 @@ pub fn table() -> List[Spec] {
         spec("max-redirs", "max-redirs", "", true),
         spec("post301", "post301", "", false),
         spec("post302", "post302", "", false),
-        spec("post303", "post303", "", false),
+        spec("post-303", "post303", "", false),
         spec("referer", "referer", "e", true),
         spec("header", "header", "H", true),
         spec("user-agent", "user-agent", "A", true),
