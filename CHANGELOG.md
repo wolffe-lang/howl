@@ -67,6 +67,11 @@
   curl does: send a request again on a new connection when a kept one has
   closed, resend without Expect after a 417, say HTTP/1.0 after an HTTP/1.0
   reply, and count only new connections in `num_connects`.
+- Join folded header lines as curl does, a continuation arriving in a later
+  read included, and refuse a status or field line of 102,400 bytes (exit
+  100), a trailer line of 4,096 (exit 100) and a header block past 307,200
+  bytes (exit 56) with curl's messages; read past chunk-size lines of any
+  length.
 - Read config files with `-K`/`--config` and the default `.curlrc`
   (`$CURL_HOME`, `$XDG_CONFIG_HOME`, `$HOME`; off when `-q` or `--disable`
   comes first) with curl's line syntax, quoting, warnings and errors; start
