@@ -811,9 +811,13 @@ const SPENT: int = 0
 
 const KEEP: int = 1
 
+const STALE: int = 2
+
 /// Stream one cleartext request to output, with optional raw header duplication,
 /// on a kept connection to the same host and port when there is one, else on a
-/// new one.
+/// new one. Measured: a kept connection that ends before any reply arrives had
+/// been closed by the server; the request goes again on a new connection,
+/// silently (a stdin upload, read once, is not sent again).
 pub fn transfer(
     o: options.Options,
     endpoint: url.Endpoint,
@@ -841,9 +845,11 @@ pub fn transfer(
     stats.referer = if hop.referer != "" && !overridden(o, "referer:") then copy hop.referer else ""
     let at = idle(mut pool, endpoint.host, endpoint.port)
     if at >= 0 {
+        let before = stats.uploaded
         let kept = unpool(mut pool, at)
-        attempt(
+        let gone = attempt(
             take kept,
+            upload != "-",
             o,
             endpoint,
             hop,
@@ -855,11 +861,31 @@ pub fn transfer(
             mut stats,
             mut pool,
         )?
+        if !gone { return }
+        stats.uploaded = before
+        let again = open_source(upload)?
+        defer release(again)
+        let s = dial(endpoint, mut stats)?
+        let _again = attempt(
+            take s,
+            false,
+            o,
+            endpoint,
+            hop,
+            follow,
+            again,
+            size,
+            mut output,
+            mut dump,
+            mut stats,
+            mut pool,
+        )?
         return
     }
     let s = dial(endpoint, mut stats)?
-    attempt(
+    let _gone = attempt(
         take s,
+        false,
         o,
         endpoint,
         hop,
@@ -874,9 +900,11 @@ pub fn transfer(
 }
 
 /// One connection's part of a transfer: the exchange, then the connection kept
-/// for a later request or closed.
+/// for a later request or closed. True when the connection was found closed
+/// before any reply (only when `stale` allows it).
 fn attempt(
     take s: net.Socket,
+    stale: bool,
     o: options.Options,
     endpoint: url.Endpoint,
     hop: Hop,
@@ -887,12 +915,13 @@ fn attempt(
     mut dump: Sink,
     mut stats: Result,
     mut pool: List[Kept],
-) -> () ! Errors {
+) -> bool ! Errors {
     var c = s
     var state = SPENT
     defer settle(mut pool, take c, endpoint, state)
     state = converse(
         mut c,
+        stale,
         o,
         endpoint,
         hop,
@@ -903,6 +932,7 @@ fn attempt(
         mut dump,
         mut stats,
     )?
+    state == STALE
 }
 
 /// Keep the connection for a later request, or close it.
@@ -962,9 +992,11 @@ fn skip(mut s: net.Socket, count: int) -> bool {
 /// curl exit classes. A body that expects a 100 waits for a reply first: none
 /// in time sends it, a 100 sends it, and a final response before it replaces
 /// it. With `follow`, a 3xx response with a Location ends the request after its
-/// header block: its body is never written.
+/// header block: its body is never written. With `stale`, a connection that
+/// fails before any of the reply is STALE rather than an error.
 fn converse(
     mut s: net.Socket,
+    stale: bool,
     o: options.Options,
     endpoint: url.Endpoint,
     hop: Hop,
@@ -975,7 +1007,11 @@ fn converse(
     mut dump: Sink,
     mut stats: Result,
 ) -> int ! Errors {
-    net.write_bytes(mut s, request(o, endpoint, hop, size).bytes())?
+    net.write_bytes(mut s, request(o, endpoint, hop, size).bytes()) else |e| match e {
+        closed => { if stale { return STALE }; return closed },
+        io => { if stale { return STALE }; return io },
+        invalid => { return invalid },
+    }
     var pending = false
     if size >= -1 {
         if expects(o, size) { pending = answered(s, o.expect_ms)? }
@@ -987,8 +1023,16 @@ fn converse(
     var closing = false, alive = false
     // With -J the header block is held until the file it goes into is named.
     var held = List[byte]()
+    var replied = false
     loop {
-        let first = line(mut s)?
+        let first = line(mut s) else |e| match e {
+            closed => { if stale && !replied { return STALE }; return closed },
+            io => { if stale && !replied { return STALE }; return io },
+            timeout => { return timeout },
+            invalid => { return invalid },
+            _ => { return io },
+        }
+        replied = true
         status = status_code(first, mut stats)?
         stats.status = status
         // Each line is written as it is accepted: an error leaves earlier lines out.
