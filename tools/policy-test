@@ -74,8 +74,7 @@ CTYPE_REDIRECT=dict(name='ctype-redirect',args=['-L','-w','\n[%{content_type}]']
  b'HTTP/1.1 302 Moved\r\nLocation: /end\r\nContent-Type: r/r\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
  b'HTTP/1.1 200 Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nend'])
 CTYPE_GETS=[(b'GET /start HTTP/1.1',b''),(b'GET /end HTTP/1.1',b'')]
-# Config line numbers count physical lines, and an indented comment is a comment (decided);
-# the oracle counts option lines only and reads an indented comment as an unknown option.
+# Config line numbers count physical lines (decided); the oracle counts option lines only.
 OKR=b'HTTP/1.1 200 Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
 NPX=['-q','--no-progress-meter','--http1.1']
 def UNKNOWN(where,name):return b"curl: %s config file option '%s' is unknown\ncurl: option -K: found an unknown config option\ncurl: try 'curl --help' or 'curl --manual' for more information\n"%(where,name)
@@ -139,7 +138,9 @@ howl_scripted('retry-stdin-upload',dict(STDIN_RETRY,args=['--retry','1','--retry
 howl_scripted('retry-put-file-resends',dict(name='retry-put-file',args=['--retry','1','--retry-delay','0.001','-T','up'],urls=['{A}/x'],inputs={'up':b'xyz'},script=[BAD,GOOD]),(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'xyz'),(b'PUT /x HTTP/1.1',b'xyz')]))
 refuse('upload-directory',['-T','adir'],b"howl: cannot open 'adir'\nhowl: try 'howl --help' or 'howl --manual' for more information\nhowl: (26) Failed to open/read local data from file/application\n",code=26)
 howl_scripted('content-type-after-redirect',CTYPE_REDIRECT,(0,b'end\n[]',b'',CTYPE_GETS))
-howl_scripted('config-comment-indented',CFG_INDENTED,(0,b'OK',b'',[(b'GET /x HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nX-A: 1\r\n\r\n',b'')]),heads=True)
+# The indented comment is skipped (as the oracle does) and the indented option after it is
+# unknown, reported on its own physical line.
+howl_scripted('config-comment-indented',CFG_INDENTED,(2,b'',UNKNOWN(b'cfg:2',b''),[]))
 howl_scripted('config-unknown-line3',CFG_LINE3,(2,b'',UNKNOWN(b'cfg:3',b'foo'),[]))
 howl_scripted('config-line2-after-comment',CFG_AFTER_COMMENT,(2,b'',UNKNOWN(b'cfg:2',b'foo'),[]))
 howl_scripted('config-line2-after-blank',CFG_AFTER_BLANK,(2,b'',UNKNOWN(b'cfg:2',b'foo'),[]))
