@@ -57,6 +57,11 @@
   paths, mode 0750 less the umask, before any connection. A file that cannot
   be opened is curl's warning and exit 23 with the size of the first write;
   a directory that cannot be made stops the transfer before any request.
+- Expand URL and `-T` globs as curl does: brace lists, padded and stepped
+  number and letter ranges, escapes and named globs, lazily and with no limit,
+  the last set varying fastest and an upload glob slower than the URL's;
+  substitute `#N` and `#<name>` in `-o`; refuse a bad glob with curl's
+  position and caret; take `-g`/`--globoff`.
 - Read config files with `-K`/`--config` and the default `.curlrc`
   (`$CURL_HOME`, `$XDG_CONFIG_HOME`, `$HOME`; off when `-q` or `--disable`
   comes first) with curl's line syntax, quoting, warnings and errors; start
