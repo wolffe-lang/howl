@@ -74,6 +74,17 @@ CTYPE_REDIRECT=dict(name='ctype-redirect',args=['-L','-w','\n[%{content_type}]']
  b'HTTP/1.1 302 Moved\r\nLocation: /end\r\nContent-Type: r/r\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
  b'HTTP/1.1 200 Test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nend'])
 CTYPE_GETS=[(b'GET /start HTTP/1.1',b''),(b'GET /end HTTP/1.1',b'')]
+# Config line numbers count physical lines, and an indented comment is a comment (decided);
+# the oracle counts option lines only and reads an indented comment as an unknown option.
+OKR=b'HTTP/1.1 200 Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'
+NPX=['-q','--no-progress-meter','--http1.1']
+def UNKNOWN(where,name):return b"curl: %s config file option '%s' is unknown\ncurl: option -K: found an unknown config option\ncurl: try 'curl --help' or 'curl --manual' for more information\n"%(where,name)
+CFG_INDENTED=dict(name='cfg-comment-indented',args=['-K','cfg'],urls=['{A}/x'],inputs={'cfg':b'   # comment\n\theader = "X-A: 1"\n'},script=[OKR])
+CFG_LINE3=dict(name='cfg-unknown-line3',args=['-K','cfg'],urls=['{A}/x'],inputs={'cfg':b'# a\n\nfoo = bar\n'},script=[OKR])
+CFG_AFTER_COMMENT=dict(name='cfg-line2-after-comment',args=['-K','cfg'],urls=['{A}/x'],prefix=NPX,inputs={'cfg':b'# c\nfoo\n'},script=[OKR])
+CFG_AFTER_BLANK=dict(name='cfg-line2-after-blank',args=['-K','cfg'],urls=['{A}/x'],prefix=NPX,inputs={'cfg':b'\nfoo\n'},script=[OKR])
+RC_LINE3=dict(name='rc-line3',args=[],urls=['{A}/x'],prefix=['--no-progress-meter','--http1.1'],env={'HOME':'home','CURL_HOME':None,'XDG_CONFIG_HOME':None},inputs={'home/.curlrc':b'# c\n\nnosuchoption\n'},script=[OKR])
+GETX=[(b'GET /x HTTP/1.1',b'')]
 RANGE_UPLOAD=dict(name='range-upload',args=['-r','0-1','-T','up'],urls=['{A}/x'],inputs={'up':b'abcdefghij'},script=[b'HTTP/1.1 200 Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK'])
 if (sys.platform.startswith('linux') and oracle.exists()):
  for alias in ('curl','howl','other-client'):check('oracle-fixed-prefix-'+alias,oracle,alias,'empty',[],52,b'curl: (52) Empty reply from server\n')
@@ -95,6 +106,12 @@ if (sys.platform.startswith('linux') and oracle.exists()):
  oracle_scripted('oracle-range-upload',RANGE_UPLOAD,(0,b'OK',b'',[(head,b'abcdefghij')]),heads=True)
  # curl's bytes beside the decided difference: the redirect's type after it.
  oracle_scripted('oracle-content-type-after-redirect',CTYPE_REDIRECT,(0,b'end\n[r/r]',b'',CTYPE_GETS))
+ # curl's bytes beside the decided config line differences.
+ oracle_scripted('oracle-config-comment-indented',CFG_INDENTED,(2,b'',UNKNOWN(b'cfg:1',b''),[]))
+ oracle_scripted('oracle-config-unknown-line3',CFG_LINE3,(2,b'',UNKNOWN(b'cfg:1',b'foo'),[]))
+ oracle_scripted('oracle-config-line2-after-comment',CFG_AFTER_COMMENT,(2,b'',UNKNOWN(b'cfg:1',b'foo'),[]))
+ oracle_scripted('oracle-config-line2-after-blank',CFG_AFTER_BLANK,(2,b'',UNKNOWN(b'cfg:1',b'foo'),[]))
+ oracle_scripted('oracle-curlrc-line3',RC_LINE3,(0,b'OK',b"curl: home/.curlrc:1 config file option 'nosuchoption' is unknown\n",GETX))
 for alias in ('curl','howl','other-client'):
  check('invocation-prefix-'+alias,binary,alias,'empty',[],52,(alias+': (52) Empty reply from server\n').encode())
  if pathlib.Path('/dev/full').exists():check('single-write-prefix-'+alias,binary,alias,'length',['-o','/dev/full'],23,(alias+': (23) Failed writing body\n').encode())
@@ -122,5 +139,14 @@ howl_scripted('retry-stdin-upload',dict(STDIN_RETRY,args=['--retry','1','--retry
 howl_scripted('retry-put-file-resends',dict(name='retry-put-file',args=['--retry','1','--retry-delay','0.001','-T','up'],urls=['{A}/x'],inputs={'up':b'xyz'},script=[BAD,GOOD]),(0,b'badgood',b'',[(b'PUT /x HTTP/1.1',b'xyz'),(b'PUT /x HTTP/1.1',b'xyz')]))
 refuse('upload-directory',['-T','adir'],b"howl: cannot open 'adir'\nhowl: try 'howl --help' or 'howl --manual' for more information\nhowl: (26) Failed to open/read local data from file/application\n",code=26)
 howl_scripted('content-type-after-redirect',CTYPE_REDIRECT,(0,b'end\n[]',b'',CTYPE_GETS))
+howl_scripted('config-comment-indented',CFG_INDENTED,(0,b'OK',b'',[(b'GET /x HTTP/1.1\r\nHost: 127.0.0.1:18780\r\nUser-Agent: curl/8.23.0\r\nAccept: */*\r\nX-A: 1\r\n\r\n',b'')]),heads=True)
+howl_scripted('config-unknown-line3',CFG_LINE3,(2,b'',UNKNOWN(b'cfg:3',b'foo'),[]))
+howl_scripted('config-line2-after-comment',CFG_AFTER_COMMENT,(2,b'',UNKNOWN(b'cfg:2',b'foo'),[]))
+howl_scripted('config-line2-after-blank',CFG_AFTER_BLANK,(2,b'',UNKNOWN(b'cfg:2',b'foo'),[]))
+howl_scripted('curlrc-line3',RC_LINE3,(0,b'OK',b"curl: home/.curlrc:3 config file option 'nosuchoption' is unknown\n",GETX))
+# A config option curl has and howl does not yet is refused by name before any connection,
+# as on the command line, in a -K file and in the default file.
+howl_scripted('config-not-yet-option',dict(name='cfg-not-yet',args=['-K','cfg'],urls=['{A}/x'],inputs={'cfg':b'verbose\n'},script=[OKR]),(2,b'',b'curl: not yet implemented: --verbose (cfg:1)\n',[]))
+howl_scripted('curlrc-not-yet-option',dict(name='rc-not-yet',args=[],urls=['{A}/x'],prefix=['-sS','--http1.1'],env={'HOME':'home','CURL_HOME':None,'XDG_CONFIG_HOME':None},inputs={'home/.curlrc':b'verbose\n'},script=[OKR]),(2,b'',b'curl: not yet implemented: --verbose (home/.curlrc:1)\n',[]))
 howl_scripted('remote-header-name-retry',J_RETRY,(0,b'',b'',[(b'GET /x HTTP/1.1',b'')]*2,{'x':None,'second.txt':b'good'}),files=['x','second.txt'])
 raise SystemExit(1 if failed else 0)
