@@ -44,7 +44,7 @@ pub error Errors = {
 /// line end, a trailer line of 4,096 or more, and a header block (every status
 /// and field line from the first status line on, interim replies and the
 /// blank line included) past 307,200 bytes are refused.
-const FIELD_LIMIT: int = 102400
+const FIELD_LIMIT: int = 102401
 
 const TRAILER_LIMIT: int = 4096
 
