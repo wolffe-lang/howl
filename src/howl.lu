@@ -596,6 +596,8 @@ fn run(o: options.Options, first: int) -> int {
         let pattern = if slot < o.uploads.len then copy o.uploads[slot] else ""
         let g = if o.globoff then glob.literal(given) else glob.parse(given)
         if g.error != "" { return glob_error(o, g, given) }
+        var probe = glob.start(g)
+        while glob.advance(g, mut probe) {}
         let up = if o.globoff || pattern == "-" then glob.literal(pattern) else glob.parse(pattern)
         if up.error != "" { return glob_error(o, up, pattern) }
         // Measured: the upload's members vary slower than the URL's.
