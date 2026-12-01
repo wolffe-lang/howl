@@ -214,7 +214,7 @@ def stray_fits(step):
 def ops_of(step):
  """A step's operations: its reply with any stray bytes as one write, then its
  own `ops`."""
- return ([('send',step['send']+step.get('stray',b''))] if 'send' in step else [])+list(step.get('ops',[]))
+ return ([('send',step['send'])]+([('send',step['stray'])] if 'stray' in step else []) if 'send' in step else [])+list(step.get('ops',[]))
 
 def expand(text):
  for k,v in ORIGINS.items():text=text.replace(k,v)
