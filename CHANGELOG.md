@@ -57,6 +57,8 @@
   paths, mode 0750 less the umask, before any connection. A file that cannot
   be opened is curl's warning and exit 23 with the size of the first write;
   a directory that cannot be made stops the transfer before any request.
+- Read every option from one table and run the command line as option groups,
+  with no change a user can see; config files and `--next` will use both.
 - Pair `-o`, `-O` and `--no-remote-name` with several URLs in order, name the
   rest with `--remote-name-all`, warn about extra output options, and stop at
   the first failure with `--fail-early`; otherwise exit with the last URL's
