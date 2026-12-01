@@ -59,6 +59,11 @@ pub struct Result {
     retry_after: str,
     /// Retries made for this URL.
     retries: int,
+    /// The final response's Content-Type, trimmed, the last field winning;
+    /// empty when it had none.
+    content_type: str,
+    /// The URL's index on the command line, from 0.
+    urlnum: int,
 }
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
@@ -80,6 +85,8 @@ pub fn empty() -> Result {
         referer: "",
         retry_after: "",
         retries: 0,
+        content_type: "",
+        urlnum: 0,
     }
 }
 
@@ -206,6 +213,22 @@ pub fn header_sink(path: str) -> Sink {
     }
 }
 
+/// The -D sink: stdout for "-", stderr for "%", else a file opened with
+/// `open_dump` before the first request.
+pub fn dump_sink(path: str) -> Sink {
+    var out = sink(path)
+    if path == "%" { out.fd = 2 }
+    out
+}
+
+/// Create or truncate a -D file before its first transfer; later transfers
+/// add to it. False when it cannot be created.
+pub fn open_dump(mut out: Sink) -> bool {
+    if out.fd != -1 { return true }
+    out.fd = fs_create(out.path) else |_| { return false }
+    true
+}
+
 /// A disabled header sink, distinct from the empty stdout spelling.
 pub fn no_sink() -> Sink {
     Sink {
@@ -288,9 +311,9 @@ pub fn restart_sink(mut out: Sink) {
     }
 }
 
-/// Close only a file this sink opened; stdout is borrowed and stays open.
+/// Close only a file this sink opened; stdout and stderr are borrowed and stay open.
 pub fn close_sink(mut out: Sink) {
-    if out.fd >= 0 && out.path != "" && out.path != "-" { fs_close(out.fd) else |_| {} }
+    if out.fd > 2 && out.path != "" && out.path != "-" { fs_close(out.fd) else |_| {} }
     out.fd = -2
 }
 
@@ -335,6 +358,14 @@ fn named(field: List[byte], name: str) -> bool {
 }
 
 fn blank(b: byte) -> bool { b == 32 as byte || b == 9 as byte }
+
+/// A field's value from `from` to `n`, without the blanks around it.
+fn trimmed(field: List[byte], from: int, n: int) -> str {
+    var start = from, end = n
+    while start < end && blank(field[start]) { start += 1 }
+    while end > start && blank(field[end - 1]) { end -= 1 }
+    str_from_utf8(field[start..end]) else ""
+}
 
 /// RFC 9110 section 8.6 value, including its list form. Measured: members are
 /// trimmed of SP/HTAB and must be equal; an overflowing member is an unknown
@@ -770,6 +801,8 @@ pub fn transfer(
         stats.location = ""
         stats.locations = 0
         stats.retry_after = ""
+        // Decided: the final reply's type, so a redirect's never carries over.
+        stats.content_type = ""
         length = -1
         sized = false
         chunks = false
@@ -824,6 +857,7 @@ pub fn transfer(
                     has_range = true
                     range_start = range_start_of(field, 14, n)
                 }
+                if named(field, "content-type:") { stats.content_type = trimmed(field, 13, n) }
                 if named(field, "retry-after:") {
                     stats.retry_after = str_from_utf8(field[12..n]) else ""
                 }
