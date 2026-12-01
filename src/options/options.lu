@@ -79,6 +79,8 @@ pub struct Options {
     create_dirs: bool,
     /// --fail-early: stop at the first URL that fails.
     fail_early: bool,
+    /// -g: URLs and -T names taken literally, without globbing.
+    globoff: bool,
 }
 
 /// An output entry from -o: the file it names.
@@ -186,6 +188,7 @@ fn fresh() -> Options {
         output_dir: "",
         create_dirs: false,
         fail_early: false,
+        globoff: false,
     }
 }
 
@@ -629,6 +632,7 @@ pub fn table() -> List[Spec] {
         spec("config", "config", "K", true),
         spec("next", "next", ":", false),
         spec("url", "url", "", true),
+        spec("globoff", "globoff", "g", false),
         spec("http1.1", "nothing", "", false),
         spec("disable", "nothing", "q", false),
         spec("no-progress-meter", "nothing", "", false),
@@ -703,6 +707,7 @@ pub fn apply(mut o: Options, key: str, spell: str, value: str) {
         "include" => { o.include = true },
         "fail" => { o.fail = true },
         "fail-early" => { o.fail_early = true },
+        "globoff" => { o.globoff = true },
         "get" => { o.get = true },
         "location" => { o.location = true },
         "post301" => { o.post301 = true },
@@ -874,14 +879,12 @@ fn integer(value: str) -> int {
     if negative then -n else n
 }
 
-/// Record one -T name for the next URL without a file. "." (stdin read
-/// without blocking) and a glob pattern are not yet supported; a directory
-/// fails when its transfer starts, as a missing file does.
+/// Record one -T name (a glob pattern too) for the next URL without a file.
+/// "." (stdin read without blocking) is not yet supported; a directory fails
+/// when its transfer starts, as a missing file does.
 fn upload(value: str, mut o: Options) {
     if value == "." {
         o.problem = "not yet implemented: -T ."
-    } else if value.contains("{{") || value.contains("[") {
-        o.problem = "not yet implemented: -T with a glob pattern"
     } else {
         (mut o.uploads).push(copy value)
     }
