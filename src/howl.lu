@@ -564,7 +564,7 @@ fn run(o: options.Options) -> int {
             // Measured: the exit status is the last URL's, unless --fail-early
             // stops at the first that fails.
             if o.fail_early && code != 0 { return code }
-            result = code
+            if result == 0 { result = code }
         }
     }
     result
