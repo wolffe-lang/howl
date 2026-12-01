@@ -10,7 +10,8 @@ This is an experimental cleartext HTTP/1.1 GET/HEAD implementation, not yet a
 replacement for curl. It streams content-length, chunked and close-delimited
 bodies to stdout or a file in bounded chunks, including binary data. The
 measured malformed-framing cases (invalid lengths, chunk sizes or terminators,
-early EOF) fail with the reference's exit status and message. It supports `-o`,
+early EOF, over-long lines and header blocks) fail with the reference's exit
+status and message, and folded header lines are joined as it joins them. It supports `-o`,
 `-O`, `-s`, `-S`, `-f`, `-i`, `-I`, `-H`, `-A`, `-D`, `-X` (the method word, sent
 verbatim), `-L` with `--max-redirs` and `--post301`/`--post302`/`--post303`, `-e` (with
 `;auto`), `--retry` with `--retry-delay`, `--retry-max-time`, `--retry-all-errors`
