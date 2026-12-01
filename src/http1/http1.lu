@@ -655,17 +655,17 @@ pub fn request(o: options.Options, endpoint: url.Endpoint, hop: Hop, size: int) 
     if agent && o.agent != "" { out = "{out}User-Agent: {o.agent}\r\n" }
     if accept { out = "{out}Accept: */*\r\n" }
     if refer && hop.referer != "" { out = "{out}Referer: {hop.referer}\r\n" }
+    // Measured: a chunked body's field comes before the custom ones.
+    if size == -1 && coding { out = "{out}Transfer-Encoding: chunked\r\n" }
     for h in o.headers {
         if !hop.origin && private(h) { continue }
         if h.lower().starts_with("host:") { continue }
         if keeps(h) { out = "{out}{h}\r\n" }
     }
-    // A body's fields follow the custom ones; a custom field of the same name
-    // takes its place, and an empty one removes it.
+    // A sized body's fields follow the custom ones; a custom field of the same
+    // name takes its place, and an empty one removes it.
     // Only -d data has a default Content-Type; an upload has none.
-    if size == -1 {
-        if coding { out = "{out}Transfer-Encoding: chunked\r\n" }
-    } else if size >= 0 {
+    if size >= 0 {
         if length { out = "{out}Content-Length: {size}\r\n" }
         if hop.upload == "" && kind {
             out = "{out}Content-Type: application/x-www-form-urlencoded\r\n"
