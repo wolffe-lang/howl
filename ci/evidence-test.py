@@ -26,6 +26,7 @@ class MacOSEvidence(unittest.TestCase):
   step=self.step('Measure the timed drip fixture')
   self.assertIn('\n        if: always()\n',step)
   self.assertIn('python3 -I tests/drip_probe_test.py',step)
+  self.assertIn('python3 -I tests/drip_schedule_test.py',step)
   self.assertIn('python3 -I tests/drip_probe.py',step)
   text=''.join(macos_steps())
   self.assertLess(text.index('name: Replay the committed oracle captures natively'),text.index('name: Measure the timed drip fixture'))
