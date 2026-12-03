@@ -101,10 +101,10 @@ pub fn decide(mode: int, alpn: bool, complete: bool, selected: str) -> Decision 
     }
     if mode == mode_prior() && selected == "" {
         return Decision {
-            action: action_refuse(),
-            protocol: "",
-            code: 35,
-            message: "HTTP/2 over TLS requires negotiated h2",
+            action: action_use(),
+            protocol: "h2",
+            code: 0,
+            message: "",
         }
     }
     let protocol = if selected == "h2" then "h2" else "http/1.1"
