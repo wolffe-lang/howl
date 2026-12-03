@@ -94,24 +94,26 @@ fn main() -> int {
         "tls-plan-insecure-explicit-only",
     )
     let cli = roots(["pki/root.pem"], [], "", "", "")
-    let missing = tls_plan.file_action(cli, false, false, false)
+    let missing = tls_plan.file_action(cli, false, false, tls_plan.pem_unread())
     failed += check(
         missing.known &&
             missing.local_code == 2 &&
             !missing.decode_pem &&
-            tls_plan.file_action(cli, true, false, false).local_code == 2 &&
-            tls_plan.file_action(roots([""], [], "", "", ""), true, false, false).local_code == 2,
+            tls_plan.file_action(cli, true, false, tls_plan.pem_unread()).local_code == 2 &&
+            tls_plan.file_action(roots([""], [], "", "", ""), true, false, tls_plan.pem_unread()).local_code == 2,
         "tls-plan-cacert-missing-insecure2",
     )
-    let ignored = tls_plan.file_action(cli, false, true, false)
-    let malformed = tls_plan.file_action(cli, true, true, false)
+    let ignored = tls_plan.file_action(cli, false, true, tls_plan.pem_invalid())
+    let malformed = tls_plan.file_action(cli, true, true, tls_plan.pem_invalid())
     failed += check(
         ignored.known &&
             ignored.local_code == 0 &&
             !ignored.decode_pem &&
             malformed.known &&
             malformed.local_code == 77 &&
-            !malformed.decode_pem,
+            !malformed.decode_pem &&
+            tls_plan.file_action(cli, true, true, tls_plan.pem_unread()).decode_pem &&
+            tls_plan.file_action(cli, true, true, tls_plan.pem_unread()).local_code == 0,
         "tls-plan-unused-garbage-insecure0",
     )
     let by_cli = roots(["first.pem", "last.pem"], [], "bundle.pem", "env.pem", "")
@@ -170,6 +172,7 @@ fn main() -> int {
             tls_plan.cache_relation(key(), dotted) == tls_plan.cache_different() &&
             tls_plan.cache_relation(key(), upper) == tls_plan.cache_same() &&
             tls_plan.cache_relation(key(), bundle) == tls_plan.cache_same() &&
+            tls_plan.cache_relation(bundle, key()) == tls_plan.cache_unqualified() &&
             tls_plan.cache_relation(key(), ssl_file) == tls_plan.cache_unqualified() &&
             tls_plan.cache_relation(dir_a, dir_b) == tls_plan.cache_different(),
         "tls-plan-cache-equivalence",
