@@ -1,0 +1,55 @@
+//! member: false
+
+// Test-only process seam. It injects explicit pure facts, not live TLS results.
+// tools/build still builds only howl.lu; this is never a second public CLI.
+use tls_policy
+use options
+
+fn unqualified() -> int {
+    fs_write_chunk(2, "unqualified TLS facts\n".bytes()) else |_| { return 23 }
+    2
+}
+
+fn emit(name: str, failure: tls_policy.FailureView) -> int {
+    let d = tls_policy.render(name, failure)
+    if !d.qualified { return unqualified() }
+    fs_write_chunk(2, d.text.bytes()) else |_| { return 23 }
+    d.code
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 1 { return 64 }
+    let command = args[0]
+    let name = options.program()
+    if command == "unoffered" {
+        return emit(name, tls_policy.failure(tls_policy.kind_handshake(), "illegal_parameter"))
+    }
+    if command == "cert-signature" {
+        return emit(name, tls_policy.failure(tls_policy.kind_certificate(), "bad_signature"))
+    }
+    if command == "cv-signature" {
+        return emit(name, tls_policy.failure(tls_policy.kind_certificate_verify(), "bad_signature"))
+    }
+    if command == "legacy-signature" { return emit(name, tls_policy.unresolved("bad_signature")) }
+    if command == "legacy-closed" { return emit(name, tls_policy.unresolved("closed")) }
+    var mode = tls_policy.mode_auto(), alpn = true, selected = ""
+    if command == "prior-omit" || command == "prior-no-alpn" {
+        mode = tls_policy.mode_prior()
+        alpn = command != "prior-no-alpn"
+    } else if command == "selected-h2" {
+        selected = "h2"
+    } else if command != "ordinary-omit" {
+        return 64
+    }
+    let d = tls_policy.decide(mode, alpn, true, selected)
+    if d.action == tls_policy.action_use() {
+        fs_write_chunk(1, "{d.protocol}\n".bytes()) else |_| { return 23 }
+        return 0
+    }
+    if d.action == tls_policy.action_refuse() {
+        fs_write_chunk(2, "{name}: ({d.code}) {d.message}\n".bytes()) else |_| { return 23 }
+        return d.code
+    }
+    unqualified()
+}
