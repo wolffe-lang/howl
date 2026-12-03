@@ -917,7 +917,8 @@ fn upload(value: str, mut o: Options) {
 fn duration(value: str) -> int {
     let bytes = value.bytes()
     if bytes.len == 0 || bytes[0] < 48 as byte || bytes[0] > 57 as byte { return -1 }
-    var at = 0, whole = 0, part = 0, scale = 100
+    var at = 0, part = 0, scale = 100
+    var whole: int = 0
     while at < bytes.len && bytes[at] >= 48 as byte && bytes[at] <= 57 as byte {
         let digit = bytes[at] as int - 48
         if whole > (9223372036854774 - digit) / 10 { return -1 }
