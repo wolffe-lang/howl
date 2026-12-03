@@ -1,0 +1,189 @@
+// Howl-owned pure facts, not std TLS records or a wire/error-string parser.
+// A future adapter must establish the phase/category from a released typed API.
+// No caller may turn legacy named() words into a guessed category here.
+
+pub struct Offer {
+    known: bool,
+    names: List[str],
+}
+
+pub struct Decision {
+    action: int,
+    protocol: str,
+    code: int,
+    message: str,
+}
+
+pub struct FailureView {
+    kind: int,
+    word: str,
+    alert: int,
+    protected: bool,
+    empty_auth: bool,
+}
+
+pub struct Diagnostic {
+    qualified: bool,
+    code: int,
+    text: str,
+}
+
+pub fn mode_auto() -> int { 0 }
+pub fn mode_h1() -> int { 1 }
+pub fn mode_h2() -> int { 2 }
+pub fn mode_prior() -> int { 3 }
+pub fn action_wait() -> int { 0 }
+pub fn action_use() -> int { 1 }
+pub fn action_refuse() -> int { 2 }
+pub fn action_unqualified() -> int { 3 }
+
+pub fn offers(mode: int, alpn: bool) -> Offer {
+    if mode < 0 || mode > 3 { return Offer { known: false, names: [] } }
+    if !alpn { return Offer { known: true, names: [] } }
+    if mode == mode_h1() { return Offer { known: true, names: ["http/1.1"] } }
+    if mode == mode_prior() { return Offer { known: true, names: ["h2"] } }
+    Offer { known: true, names: ["h2", "http/1.1"] }
+}
+
+fn no_decision(action: int) -> Decision {
+    Decision { action: action, protocol: "", code: -1, message: "" }
+}
+
+/// TLS-only dispatch AFTER the library has validated selection and completed
+/// authentication under its explicit policy. Empty selection means omission.
+/// Impossible successful library results stay unqualified, not fabricated
+/// handshake failures. In particular, an unoffered selection is a library
+/// refusal before this function, not a successful h2 result under h1 mode.
+pub fn decide(mode: int, alpn: bool, complete: bool, selected: str) -> Decision {
+    if mode < 0 || mode > 3 { return no_decision(action_unqualified()) }
+    if !complete { return no_decision(action_wait()) }
+    if selected != "" && selected != "h2" && selected != "http/1.1" {
+        return no_decision(action_unqualified())
+    }
+    if selected != "" && !alpn || mode == mode_h1() && selected == "h2" ||
+        mode == mode_prior() && selected == "http/1.1" {
+        return no_decision(action_unqualified())
+    }
+    if mode == mode_prior() && selected == "" {
+        return Decision {
+            action: action_refuse(), protocol: "", code: 35,
+            message: "HTTP/2 over TLS requires negotiated h2",
+        }
+    }
+    let protocol = if selected == "h2" then "h2" else "http/1.1"
+    Decision { action: action_use(), protocol: protocol, code: 0, message: "" }
+}
+
+// Private-to-howl category numbers, NOT std stage/reason discriminants.
+pub fn kind_handshake() -> int { 1 }
+pub fn kind_certificate() -> int { 2 }
+pub fn kind_certificate_verify() -> int { 3 }
+pub fn kind_finished() -> int { 4 }
+pub fn kind_receive() -> int { 5 }
+pub fn kind_send() -> int { 6 }
+pub fn kind_client_auth() -> int { 7 }
+
+pub fn failure(kind: int, word: str) -> FailureView {
+    FailureView { kind: kind, word: word, alert: -1, protected: false, empty_auth: false }
+}
+
+pub fn alert_failure(kind: int, word: str, alert: int, protected: bool, empty_auth: bool) -> FailureView {
+    FailureView { kind: kind, word: word, alert: alert, protected: protected, empty_auth: empty_auth }
+}
+
+/// Legacy bad_signature/closed do not carry the facts this renderer needs.
+pub fn unresolved(word: str) -> FailureView { failure(0, word) }
+
+fn token(word: str) -> bool {
+    if word.len == 0 || word.len > 64 { return false }
+    for c in word.bytes() {
+        if !(c >= 97 as byte && c <= 122 as byte || c >= 48 as byte && c <= 57 as byte || c == 95 as byte) {
+            return false
+        }
+    }
+    true
+}
+
+fn known_reason(kind: int, word: str) -> bool {
+    if kind == kind_certificate() {
+        return match word {
+            "der" | "unsupported_alg" | "bad_signature" | "expired" | "not_yet_valid" |
+            "name_mismatch" | "not_ca" | "issuer_mismatch" | "unknown_critical" |
+            "weak_key" | "bad_usage" | "name_constraints" | "path_limit" | "unsupported_name" => true,
+            _ => false,
+        }
+    }
+    if kind == kind_certificate_verify() {
+        return match word {
+            "bad_signature" | "unsupported_alg" | "weak_key" | "der" | "decode_error" |
+            "decrypt_error" | "illegal_parameter" | "unexpected_message" => true,
+            _ => false,
+        }
+    }
+    if kind == kind_finished() {
+        return match word {
+            "decrypt_error" | "decode_error" | "unexpected_message" => true,
+            _ => false,
+        }
+    }
+    if kind == kind_handshake() {
+        return match word {
+            "io" | "closed" | "decode_error" | "bad_record_mac" | "unexpected_message" |
+            "illegal_parameter" | "unsupported_extension" | "missing_extension" |
+            "downgrade" | "handshake_failure" | "no_application_protocol" | "decrypt_error" |
+            "zero" | "handshake_limit" | "record_limit" | "unsupported_alg" | "weak_key" => true,
+            _ => false,
+        }
+    }
+    if kind == kind_receive() {
+        return match word {
+            "io" | "unexpected_eof" | "decode_error" | "bad_record_mac" | "unexpected_message" |
+            "post_handshake_limit" | "record_limit" | "session_failed" => true,
+            _ => false,
+        }
+    }
+    if kind == kind_send() {
+        return match word { "io" | "record_limit" | "session_failed" => true, _ => false }
+    }
+    false
+}
+
+fn unknown() -> Diagnostic { Diagnostic { qualified: false, code: -1, text: "" } }
+
+/// A returned unqualified view is NOT exit 0 and must not become a diagnostic.
+/// word is a library metadata word, never a rendered sentence. Timeout wording
+/// needs the separate operation/deadline context and is deliberately not guessed.
+/// NAME is an already derived invocation basename. No output is written here.
+pub fn render(name: str, f: FailureView) -> Diagnostic {
+    if name == "" || name.contains("\n") || name.contains("\r") || name.contains("\0") ||
+        !token(f.word) || f.word == "unknown_reason" || f.word == "unknown_stage" ||
+        f.alert < -1 || f.alert > 255 {
+        return unknown()
+    }
+    if f.kind < 1 || f.kind > 7 { return unknown() }
+    if f.kind == kind_client_auth() {
+        if f.word != "peer_alert" || f.alert != 116 || !f.protected || !f.empty_auth { return unknown() }
+        return Diagnostic {
+            qualified: true, code: 56,
+            text: "{name}: (56) TLS peer rejected client authentication: certificate_required\n",
+        }
+    }
+    var word = copy f.word
+    if f.alert >= 0 {
+        // The adapter obtains alert words from std's helper, not a howl registry.
+        if f.kind != kind_handshake() && f.kind != kind_receive() ||
+            f.kind == kind_receive() && (!f.protected || f.alert == 0) {
+            return unknown()
+        }
+        if word == "unknown_alert" { word = "unknown_alert ({f.alert})" }
+    } else if f.protected || f.empty_auth || !known_reason(f.kind, word) {
+        return unknown()
+    }
+    var code = 35, label = "TLS handshake failed"
+    if f.kind == kind_certificate() { code = 60; label = "TLS certificate verification failed" }
+    if f.kind == kind_certificate_verify() { label = "TLS CertificateVerify failed" }
+    if f.kind == kind_finished() { label = "TLS Finished verification failed" }
+    if f.kind == kind_receive() { code = 56; label = "TLS receive failed" }
+    if f.kind == kind_send() { code = 55; label = "TLS send failed" }
+    Diagnostic { qualified: true, code: code, text: "{name}: ({code}) {label}: {word}\n" }
+}
