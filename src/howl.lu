@@ -208,6 +208,20 @@ fn exchange(
         mut r,
         mut pool,
     ) else |e| match e {
+        ConnectTimeout(ms) => {
+            diagnostic(o, 28, "Connection timed out after {ms} milliseconds")
+            code = 28
+        },
+        timeout => {
+            let ms = time.as_millis(time.elapsed(r.began))
+            let received = if r.expected >= 0 {
+                "{r.downloaded} out of {r.expected} bytes"
+            } else {
+                "{r.downloaded} bytes"
+            }
+            diagnostic(o, 28, "Operation timed out after {ms} milliseconds with {received} received")
+            code = 28
+        },
         Refused(ms) => {
             diagnostic(
                 o,
@@ -335,6 +349,14 @@ fn fetch(
     mut r: http1.Result,
     mut pool: List[http1.Kept],
 ) -> int {
+    r.began = time.now()
+    r.until = if o.max_ms > 0 {
+        // A measured, accepted huge duration may exceed the clock's remaining
+        // range. Its end is then the last representable instant, not a refusal.
+        time.deadline_after(time.millis(o.max_ms)) else time.Instant { ms: 9223372036854775807 }
+    } else {
+        time.Instant { ms: 0 }
+    }
     var current = url.absolute(address) else copy address
     r.effective = copy current
     let start = url.parse(address) else |_| { return 3 }
@@ -589,7 +611,7 @@ fn run(o: options.Options, first: int, mut pool: List[http1.Kept]) -> int {
         print("Usage: howl [options] URL")
         print("Stream HTTP/1.1 responses without storing the body in memory.")
         print(
-            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N -C OFFSET -r RANGE --output-dir DIR --create-dirs",
+            "Options: -o FILE -O -s -S -f -i -I -H HEADER -A AGENT -D FILE -w FORMAT -X METHOD -d DATA -G -T FILE -L -e URL --retry N --connect-timeout SECONDS -m SECONDS -C OFFSET -r RANGE --output-dir DIR --create-dirs",
         )
         print("TLS, HTTP/2 and compression are not yet implemented.")
         return 0

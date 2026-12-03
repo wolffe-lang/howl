@@ -17,6 +17,8 @@ pub error Errors = {
     BadChunk(int),
     Rejected(int),
     Refused(int),
+    /// A bounded dial expired, measured from that dial's own start.
+    ConnectTimeout(int),
     BadStatus(str),
     BadMajor,
     BadMinor,
@@ -80,6 +82,11 @@ pub struct Result {
     content_type: str,
     /// The URL's index on the command line, from 0.
     urlnum: int,
+    /// One monotonic start/end shared by the redirects of this retry attempt.
+    began: time.Instant,
+    until: time.Instant,
+    /// Final body's known length for the timeout line; -1 until known.
+    expected: int,
 }
 
 /// Counters before a socket or response exists; failures retain subsequent progress.
@@ -103,6 +110,9 @@ pub fn empty() -> Result {
         retries: 0,
         content_type: "",
         urlnum: 0,
+        began: time.Instant { ms: 0 },
+        until: time.Instant { ms: 0 },
+        expected: -1,
     }
 }
 
@@ -337,10 +347,48 @@ pub fn close_sink(mut out: Sink) {
     out.fd = -2
 }
 
-fn octet(mut s: net.Socket) -> byte ! Errors {
+/// A borrowed socket facade carrying the attempt's absolute end. The attempt
+/// alone owns and settles the socket; every I/O re-arms only what is left.
+struct Wire {
+    sock: net.Socket,
+    until: time.Instant,
+}
+
+fn expired(s: Wire) -> bool { s.until.ms > 0 && time.is_expired(s.until) }
+
+fn arm(mut s: Wire) -> () ! Errors {
+    if s.until.ms == 0 { return }
+    let left = time.as_millis(time.remaining(s.until))
+    if left == 0 { return timeout }
+    net.set_deadline(mut s.sock, left)?
+}
+
+fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
+    arm(mut s)?
+    let bytes = net.read_bytes(mut s.sock, max)?
+    if expired(s) { return timeout }
+    bytes
+}
+
+fn write_bytes(mut s: Wire, bytes: List[byte]) -> () ! Errors {
+    arm(mut s)?
+    net.write_bytes(mut s.sock, bytes) else |e| match e {
+        io => {
+            // A write's fired budget is io at this std pin. Once the -m end
+            // has passed, timeout wins, even if a real I/O error coincides.
+            if expired(s) { return timeout }
+            return io
+        },
+        closed => { return closed },
+        invalid => { return invalid },
+    }
+    if expired(s) { return timeout }
+}
+
+fn octet(mut s: Wire) -> byte ! Errors {
     var value = 0 as byte
     region scratch {
-        let data = net.read_bytes(mut s, 1)?
+        let data = read_bytes(mut s, 1)?
         if data.len == 0 { return closed }
         value = data[0]
     }
@@ -348,7 +396,7 @@ fn octet(mut s: net.Socket) -> byte ! Errors {
 }
 
 /// One line with its end; LongField when it reaches `limit` bytes.
-fn line(mut s: net.Socket, limit: int) -> List[byte] ! Errors {
+fn line(mut s: Wire, limit: int) -> List[byte] ! Errors {
     var bytes = List[byte]()
     loop {
         let b = octet(mut s)?
@@ -487,7 +535,7 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
 /// transfer. Measured: its length has no limit (a 16 MiB extension is read
 /// past), so only its first 64 bytes are kept, enough for the size and its
 /// 17-digit limit.
-fn size_line(mut s: net.Socket) -> List[byte] ! Errors {
+fn size_line(mut s: Wire) -> List[byte] ! Errors {
     var bytes = List[byte]()
     loop {
         let b = chunk_octet(mut s)?
@@ -499,7 +547,7 @@ fn size_line(mut s: net.Socket) -> List[byte] ! Errors {
 
 /// Read a trailer line; EOF there is an unfinished transfer, and one of
 /// TRAILER_LIMIT bytes or more is TrailerLong (measured).
-fn trailer_line(mut s: net.Socket) -> List[byte] ! Errors {
+fn trailer_line(mut s: Wire) -> List[byte] ! Errors {
     line(mut s, TRAILER_LIMIT) else |e| match e {
         closed => { return Unfinished },
         timeout => { return timeout },
@@ -509,7 +557,7 @@ fn trailer_line(mut s: net.Socket) -> List[byte] ! Errors {
 }
 
 /// Read one byte inside a chunked body; EOF there is an unfinished transfer.
-fn chunk_octet(mut s: net.Socket) -> byte ! Errors {
+fn chunk_octet(mut s: Wire) -> byte ! Errors {
     octet(mut s) else |e| match e {
         closed => { return Unfinished },
         timeout => { return timeout },
@@ -613,7 +661,7 @@ fn disposition_name(field: List[byte], from: int, n: int) -> str {
 }
 
 fn write_body(
-    mut s: net.Socket,
+    mut s: Wire,
     output: Sink,
     count: int,
     protect: bool,
@@ -625,7 +673,7 @@ fn write_body(
         region scratch {
             let amount = if left < 0 || left > 65536 then 65536 else left
             if amount == 0 { return done }
-            let bytes = net.read_bytes(mut s, amount) else |e| match e {
+            let bytes = read_bytes(mut s, amount) else |e| match e {
                 closed => { finished = true; List[byte]() },
                 timeout => { return timeout },
                 _ => { return io },
@@ -768,24 +816,31 @@ fn hexadecimal(n: int) -> str {
 }
 
 /// Whether the server replied within `ms` of the request head.
-fn answered(s: net.Socket, ms: int) -> bool ! Errors {
+fn answered(s: Wire, ms: int) -> bool ! Errors {
+    var within = ms
+    if s.until.ms > 0 {
+        let left = time.as_millis(time.remaining(s.until))
+        if left == 0 { return timeout }
+        if left < within { within = left }
+    }
     var set = List[int]()
-    (mut set).push(s.fd)
-    let ready = net.wait(set, ms) else |_| { return io }
+    (mut set).push(s.sock.fd)
+    let ready = net.wait(set, within) else |_| { return io }
+    if expired(s) { return timeout }
     ready.len > 0
 }
 
 /// Write the body: the -d data at once, or the upload source in 64 KiB pieces,
 /// as chunks ending in a zero-size chunk when its size is unknown (-1).
 fn send_body(
-    mut s: net.Socket,
+    mut s: Wire,
     o: options.Options,
     source: int,
     size: int,
     mut stats: Result,
 ) -> () ! Errors {
     if source < 0 {
-        net.write_bytes(mut s, o.data)?
+        write_bytes(mut s, o.data)?
         stats.uploaded = o.data.len
         return
     }
@@ -798,13 +853,13 @@ fn send_body(
         if piece.len == 0 {
             done = true
         } else {
-            if size == -1 { net.write_bytes(mut s, "{hexadecimal(piece.len)}\r\n".bytes())? }
-            net.write_bytes(mut s, piece)?
-            if size == -1 { net.write_bytes(mut s, "\r\n".bytes())? }
+            if size == -1 { write_bytes(mut s, "{hexadecimal(piece.len)}\r\n".bytes())? }
+            write_bytes(mut s, piece)?
+            if size == -1 { write_bytes(mut s, "\r\n".bytes())? }
             stats.uploaded += piece.len
         }
     }
-    if size == -1 { net.write_bytes(mut s, "0\r\n\r\n".bytes())? }
+    if size == -1 { write_bytes(mut s, "0\r\n\r\n".bytes())? }
 }
 
 /// A connection a reply left open, kept for a later request to the same host
@@ -859,14 +914,27 @@ fn idle(mut pool: List[Kept], host: str, port: int) -> int {
 }
 
 /// Open a new connection, counted for %{num_connects}.
-fn dial(endpoint: url.Endpoint, mut stats: Result) -> net.Socket ! Errors {
-    let began = time.monotonic_ns()
-    let s = net.connect("{endpoint.host}:{endpoint.port}") else |e| match e {
-        refused => { return Refused((time.monotonic_ns() - began) / 1000000) },
-        _ => { return io },
+fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> net.Socket ! Errors {
+    let began = time.now()
+    // Measured: even after a redirect the dial's own budget is the smaller
+    // configured limit, from its own start; reads keep the attempt's one end.
+    var within = o.connect_ms
+    if within == 0 || o.max_ms > 0 && o.max_ms < within { within = o.max_ms }
+    var socket = net.Socket { fd: -1 }
+    if within > 0 {
+        socket = net.connect_within("{endpoint.host}:{endpoint.port}", time.millis(within)) else |e| match e {
+            timeout => { return ConnectTimeout(time.as_millis(time.elapsed(began))) },
+            refused => { return Refused(time.as_millis(time.elapsed(began))) },
+            _ => { return io },
+        }
+    } else {
+        socket = net.connect("{endpoint.host}:{endpoint.port}") else |e| match e {
+            refused => { return Refused(time.as_millis(time.elapsed(began))) },
+            _ => { return io },
+        }
     }
     stats.connects += 1
-    s
+    socket
 }
 
 /// What an exchange leaves its connection fit for.
@@ -907,6 +975,7 @@ pub fn transfer(
         size = o.data.len
     }
     stats.method = copy hop.word
+    stats.expected = -1
     stats.referer = if hop.referer != "" && !overridden(o, "referer:") then copy hop.referer else ""
     let at = idle(mut pool, endpoint.host, endpoint.port)
     if at >= 0 {
@@ -932,7 +1001,7 @@ pub fn transfer(
         stats.uploaded = before
         let again = open_source(upload)?
         defer release(again)
-        let s = dial(endpoint, mut stats)?
+        let s = dial(endpoint, o, mut stats)?
         let _again = attempt(
             take s,
             false,
@@ -950,7 +1019,7 @@ pub fn transfer(
         )?
         return
     }
-    let s = dial(endpoint, mut stats)?
+    let s = dial(endpoint, o, mut stats)?
     let _gone = attempt(
         take s,
         false,
@@ -987,9 +1056,11 @@ fn attempt(
     mut stats: Result,
     mut pool: List[Kept],
 ) -> bool ! Errors {
-    var c = s
+    var c = Wire { sock: copy s, until: copy stats.until }
     var state = SPENT
-    defer settle(mut pool, take c, endpoint, state, stats.version)
+    defer settle(mut pool, take s, endpoint, state, stats.version)
+    // A reused socket must not retain the preceding transfer's armed budget.
+    if stats.until.ms == 0 { net.set_deadline(mut c.sock, 0)? }
     var h = copy hop
     loop {
         state = converse(
@@ -1037,38 +1108,53 @@ fn settle(
 /// Read past a body that is not written (a followed redirect's, a 417's), so
 /// the connection can carry the next request; false when it cannot be read
 /// to its end.
-fn discard(mut s: net.Socket, chunks: bool, sized: bool, length: int) -> bool {
+fn discard(mut s: Wire, chunks: bool, sized: bool, length: int) -> bool ! Errors {
     if chunks {
         loop {
-            let line = size_line(mut s) else |_| { return false }
+            let line = size_line(mut s) else |e| match e {
+                timeout => { return timeout },
+                _ => { return false },
+            }
             let n = chunk_length(line) else |_| { return false }
             if n == 0 {
                 loop {
-                    let trailer = trailer_line(mut s) else |_| { return false }
+                    let trailer = trailer_line(mut s) else |e| match e {
+                        timeout => { return timeout },
+                        _ => { return false },
+                    }
                     if content_len(trailer) == 0 { return true }
                 }
             }
-            if !skip(mut s, n) { return false }
-            let end = chunk_octet(mut s) else |_| { return false }
+            if !skip(mut s, n)? { return false }
+            let end = chunk_octet(mut s) else |e| match e {
+                timeout => { return timeout },
+                _ => { return false },
+            }
             if end == 13 as byte {
-                let lf = chunk_octet(mut s) else |_| { return false }
+                let lf = chunk_octet(mut s) else |e| match e {
+                    timeout => { return timeout },
+                    _ => { return false },
+                }
                 if lf != 10 as byte { return false }
             } else if end != 10 as byte {
                 return false
             }
         }
     }
-    sized && length >= 0 && skip(mut s, length)
+    sized && length >= 0 && skip(mut s, length)?
 }
 
 /// Read and drop `count` bytes; false when the connection ends first.
-fn skip(mut s: net.Socket, count: int) -> bool {
+fn skip(mut s: Wire, count: int) -> bool ! Errors {
     var left = count
     while left > 0 {
         var took = 0
         region scratch {
             let amount = if left > 65536 then 65536 else left
-            let bytes = net.read_bytes(mut s, amount) else |_| { return false }
+            let bytes = read_bytes(mut s, amount) else |e| match e {
+                timeout => { return timeout },
+                _ => { return false },
+            }
             took = bytes.len
         }
         if took == 0 { return false }
@@ -1085,7 +1171,7 @@ fn skip(mut s: net.Socket, count: int) -> bool {
 /// header block: its body is never written. With `stale`, a connection that
 /// fails before any of the reply is STALE rather than an error.
 fn converse(
-    mut s: net.Socket,
+    mut s: Wire,
     stale: bool,
     version: str,
     o: options.Options,
@@ -1098,10 +1184,12 @@ fn converse(
     mut dump: Sink,
     mut stats: Result,
 ) -> int ! Errors {
-    net.write_bytes(mut s, request(o, endpoint, hop, size, version).bytes()) else |e| match e {
+    write_bytes(mut s, request(o, endpoint, hop, size, version).bytes()) else |e| match e {
         closed => { if stale { return STALE }; return closed },
         io => { if stale { return STALE }; return io },
         invalid => { return invalid },
+        timeout => { return timeout },
+        _ => { return io },
     }
     var pending = false
     if size >= -1 {
@@ -1276,14 +1364,14 @@ fn converse(
     let bodiless = o.head || status == 204 || status == 304
     // Measured: a 417 to a body held back for Expect, on a connection left
     // open, has the request sent again there without Expect.
-    if pending && status == 417 && open && (bodiless || discard(mut s, chunks, sized, length)) {
+    if pending && status == 417 && open && (bodiless || discard(mut s, chunks, sized, length)?) {
         return RESEND
     }
     if o.fail && status >= 400 { return Rejected(status) }
     if follow && status >= 300 && status <= 399 && stats.location != "" {
         // Measured: a redirect's body is read past (up to 16 MiB tried) when
         // the connection stays open for the next request.
-        if open && !pending && (bodiless || discard(mut s, chunks, sized, length)) { return KEEP }
+        if open && !pending && (bodiless || discard(mut s, chunks, sized, length)?) { return KEEP }
         return SPENT
     }
     // Resuming (measured): a 416, or any reply but a 206 whose length is what
@@ -1300,6 +1388,7 @@ fn converse(
             return Unresumable
         }
     }
+    stats.expected = if sized && !chunks then length else -1
     open_sink(mut output)?
     var downloaded = 0
     let protect = output.fd == 1 && output.path == "" && (os_isatty(1) else false)
