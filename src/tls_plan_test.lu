@@ -1,0 +1,111 @@
+//! member: false
+
+// Pure planning facts, not successful TLS, a second CLI grammar or a verifier.
+// Unknown cache aliases stay unqualified until their independent oracle rows.
+use tls_plan
+use tls_policy
+
+fn check(ok: bool, name: str) -> int {
+    if ok { print("PASS {name}"); return 0 }
+    print("FAIL {name}")
+    1
+}
+
+fn roots(files: List[str], dirs: List[str], bundle: str, file: str, dir: str) -> tls_plan.RootIntent {
+    tls_plan.root_intent(files, dirs, bundle, file, dir, "pki/default.pem", "")
+}
+
+fn key() -> tls_plan.CacheIntent {
+    tls_plan.cache_intent("https", "a.test", 443, "direct", tls_policy.mode_h1(), "http/1.1", true,
+        "cli:pki/root.pem", "root-snapshot")
+}
+
+fn main() -> int {
+    var failed = 0
+    let host = tls_plan.dns_peer("a.test", "b.test:443", "127.0.0.1", 443)
+    failed += check(host.known && host.reference_host == "a.test" && host.server_name == "a.test" &&
+        host.host_field == "b.test:443" && host.dial_host == "127.0.0.1" && host.dial_port == 443,
+        "tls-plan-url-vs-host")
+    let routed = tls_plan.dns_peer("a.test", "a.test", "b.test", 8443)
+    failed += check(routed.known && routed.server_name == "a.test" && routed.reference_host == "a.test" &&
+        routed.dial_host == "b.test" && routed.dial_port == 8443,
+        "tls-plan-connect-to-identity")
+    let presented = tls_plan.dns_peer("A.TEST.", "A.TEST.:443", "A.TEST.", 443)
+    failed += check(presented.known && presented.url_host == "A.TEST." && presented.server_name == "a.test" &&
+        presented.reference_host == "a.test" && presented.host_field == "A.TEST.:443" &&
+        !tls_plan.dns_peer("a..test", "a..test", "a..test", 443).known &&
+        !tls_plan.dns_peer("*.test", "*.test", "*.test", 443).known &&
+        !tls_plan.dns_peer("a.test/path", "x", "x", 443).known,
+        "tls-plan-dns-case-dot")
+    var address = [127 as byte, 0 as byte, 0 as byte, 1 as byte]
+    let ip = tls_plan.ip_peer(address, "127.0.0.1:443", "127.0.0.1", 443)
+    address[0] = 8 as byte
+    failed += check(ip.known && ip.kind == tls_plan.peer_ip() && ip.server_name == "" &&
+        ip.reference_address.len == 4 && ip.reference_address[0] == 127 as byte &&
+        !tls_plan.ip_peer([1 as byte], "x", "x", 443).known,
+        "tls-plan-ip-no-sni")
+    failed += check(!tls_plan.dns_peer("127.0.0.1", "x", "127.0.0.1", 443).known &&
+        ip.kind != tls_plan.peer_dns() && ip.reference_host == "",
+        "tls-plan-ip-dns-not-ip")
+    failed += check(tls_plan.verify_policy([]) && !tls_plan.verify_policy([false]) &&
+        tls_plan.verify_policy([false, true]) && !tls_plan.verify_policy([true, false]),
+        "tls-plan-insecure-explicit-only")
+    let cli = roots(["pki/root.pem"], [], "", "", "")
+    let missing = tls_plan.file_action(cli, false, false, false)
+    failed += check(missing.known && missing.local_code == 2 && !missing.decode_pem &&
+        tls_plan.file_action(cli, true, false, false).local_code == 2,
+        "tls-plan-cacert-missing-insecure2")
+    let ignored = tls_plan.file_action(cli, false, true, false)
+    let malformed = tls_plan.file_action(cli, true, true, false)
+    failed += check(ignored.known && ignored.local_code == 0 && !ignored.decode_pem &&
+        malformed.known && malformed.local_code == 77 && !malformed.decode_pem,
+        "tls-plan-unused-garbage-insecure0")
+    let by_cli = roots(["first.pem", "last.pem"], [], "bundle.pem", "env.pem", "")
+    let by_bundle = roots([], [], "bundle.pem", "env.pem", "")
+    let by_file = roots([], [], "", "env.pem", "")
+    let defaults = roots([], [], "", "", "")
+    failed += check(by_cli.known && by_cli.ca_file == "last.pem" && by_cli.file_origin == "cli" &&
+        by_bundle.ca_file == "bundle.pem" && by_bundle.file_origin == "curl-ca-bundle" &&
+        by_file.ca_file == "env.pem" && by_file.file_origin == "ssl-cert-file" &&
+        defaults.ca_file == "pki/default.pem" && defaults.file_origin == "default",
+        "tls-plan-ca-env-order")
+    let indexed = roots([], ["old", "pki/hashed"], "", "", "pki/env")
+    let colon = roots([], [], "", "", "pki/first:pki/second")
+    failed += check(indexed.known && indexed.needs_index && indexed.ca_dirs.len == 1 &&
+        indexed.ca_dirs[0] == "pki/hashed" && indexed.dir_origin == "cli" &&
+        colon.ca_dirs.len == 2 && colon.ca_dirs[0] == "pki/first" && colon.ca_dirs[1] == "pki/second" &&
+        tls_plan.index_name("deadbeef.0") && tls_plan.index_name("deadbeef.16") &&
+        !tls_plan.index_name("root.pem") && !tls_plan.index_name("deadbeef.00") &&
+        !tls_plan.index_name("../deadbeef.0") && !tls_plan.index_name("DEADBEEF.0") &&
+        !roots([], [], "", "", ":pki/hashed:").known,
+        "tls-plan-capath-index-required")
+    var same_data = key(), dotted = key(), upper = key()
+    same_data.store_config = "cli:pki/copy.pem"
+    dotted.origin_host = "a.test."
+    upper.origin_host = "A.TEST"
+    failed += check(tls_plan.cache_relation(key(), key()) == tls_plan.cache_same() &&
+        tls_plan.cache_relation(key(), same_data) == tls_plan.cache_unqualified() &&
+        tls_plan.cache_relation(key(), dotted) == tls_plan.cache_unqualified() &&
+        tls_plan.cache_relation(key(), upper) == tls_plan.cache_unqualified(),
+        "tls-plan-cache-equivalence")
+    var insecure = key(), trust = key(), route = key(), mode = key(), selected = key(), port = key(), origin = key(), scheme = key()
+    insecure.verify_peer = false
+    trust.store_config = "cli:pki/other.pem"
+    trust.root_snapshot = "different-root-snapshot"
+    route.route_tag = "connect-to:b.test:8443"
+    mode.requested_mode = tls_policy.mode_h2()
+    selected.selected_protocol = "h2"
+    port.origin_port = 8443
+    origin.origin_host = "b.test"
+    scheme.origin_scheme = "http"
+    failed += check(tls_plan.cache_relation(key(), insecure) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), trust) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), route) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), mode) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), selected) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), port) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), origin) == tls_plan.cache_different() &&
+        tls_plan.cache_relation(key(), scheme) == tls_plan.cache_different(),
+        "tls-plan-cache-trust-route-mode-partitions")
+    if failed == 0 then 0 else 1
+}
