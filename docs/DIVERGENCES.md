@@ -211,12 +211,83 @@ from stdin the field is not even well formed (`bytes 1-/-1`). Howl refuses the
 combination before connecting, with exit 2 and `ranged uploads are not supported
 (-r with -T)`.
 
+## Duration values with a dot and no following digit
+
+All five duration options (`-m`/`--max-time`, `--connect-timeout`,
+`--retry-delay`, `--retry-max-time` and `--expect100-timeout`) share one
+prefix grammar: leading decimal digits, an optional dot and decimal digits,
+then an ignored suffix. Milliseconds are truncated. Thus `1.`, `1.s`, `1..5`
+and `1.,5` mean one second, `10.` means ten, and `0.` and `00.` mean zero.
+Zero disables the connect or maximum-time limit, selects the default retry
+backoff or the default one-second Expect wait, and leaves retry time unlimited.
+
+curl accepts suffixes such as `1s`, `1,5`, `1.5.5` and `0x10`, but refuses a
+dot without a digit immediately after it, with exit 2 and these exact lines
+when invoked with `--max-time 1.`:
+
+```
+curl: option --max-time: too large number
+curl: try 'curl --help' or 'curl --manual' for more information
+```
+
+With `-m 1.` the first line names `-m`; each other option names its actual
+long spelling. Howl accepts these values for all five options rather than
+making the prefix grammar depend on the character after a dot. The three
+older duration options already accepted `1.` and `0.`; that same behavior is
+now explicit and covered for every option. Both programs still refuse no
+leading digit or whole seconds past `9223372036854774`.
+
+`tools/policy-test` pins all 42 oracle spelling/value refusals in
+`oracle-duration-dot-*` beside the independent `howl-duration-dot-*` rows.
+The `howl-maxtime-trailing-dot`, `howl-maxtime-frac-only`,
+`howl-connect-trailing-dot` and `howl-connect-zero-dot` rows also check what
+one second and no limit do, rather than only parsing them.
+
+## Timeout diagnostic durations
+
+Only the numeric `N` field of these messages is structural:
+
+```
+NAME: (28) Connection timed out after N milliseconds
+NAME: (28) Operation timed out after N milliseconds with 0 bytes received
+NAME: (28) Operation timed out after N milliseconds with 3 bytes received
+NAME: (28) Operation timed out after N milliseconds with 3 out of 10 bytes received
+```
+
+For each occurrence, `N` must be at least its row's limit and at most that
+limit plus 1,000 milliseconds; every other byte, status, partial output,
+write-out and recorded request stays exact. Connection time counts from the
+dial's start; operation time from the attempt's start. A retry starts another
+attempt and another maximum-time deadline. The fixture retains actual stderr
+in its duration log before replacing only these checked digits in captures.
+With `-L -m`, curl may notice the limit at its next wake-up while howl's reads
+stop at the deadline; both measured durations remain inside this same band.
+
+## A write error after the maximum-time deadline
+
+When a socket write reports a general I/O failure after the `-m` deadline
+has passed, howl reports the timeout, exit 28, rather than the I/O failure.
+This matches curl's bytes for a stalled file upload, a data post and chunked
+stdin, each with a server that never reads the body:
+
+```
+NAME: (28) Operation timed out after N milliseconds with 0 bytes received
+```
+
+The standard library's write budget answers `io`, not a typed `timeout`, so
+the elapsed deadline decides the classification; a real I/O error coinciding
+with that deadline is also reported as timeout. This rule is stated at the
+write call and pinned by `oracle-expired-write-*` and
+`howl-expired-write-*` in `tools/policy-test`. It does not change a failure
+that arrives before the deadline.
+
 ## Matched ambiguities and quirks
 
 These are not divergences, and remain discoverable here:
 
-- Decimal timeout syntax requires a leading digit: `0.1` is accepted while
-  `.1` is rejected by the oracle. This option is not in the first-light CLI.
+- Decimal duration syntax requires a leading digit: `0.1` is accepted while
+  `.1` is rejected. The decimal prefix is used and a suffix ignored: `1s` and
+  `1,5` are one second, `1.5.5` is 1.5 seconds and `0x10` is zero.
 - Resume is by byte offset, not content verification. While resuming, any reply
   but a 206 or a 416 whose length equals what the file already holds ends the
   transfer as complete, exit 0, even when a server ignored the Range; a 416 ends
