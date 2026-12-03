@@ -2,6 +2,7 @@
   "schema": 1,
   "scope": "reference byte projection paired with pure policy driver; no live howl TLS qualification",
   "oracle": {
+    "pin_sha256": "cddc77b3dc6a8fa3a040da35dff9e9cdad88078ef1200959473897c74e4e022c",
     "version": "8.23.0",
     "binary_sha256": "aaaa051e45d43a6fcc0f47dd1d48efadee215f3c3f581cec1c90cab14ca0dae3",
     "tls_runtime": "OpenSSL/3.0.13",

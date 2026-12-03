@@ -41,7 +41,7 @@ def valid(data):
    assert len(header)==9 and int.from_bytes(header[:3],'big')==len(payload)
   assert policy==dict(driver_command=command,scope='pure-process-only',exit=35,stdout_hex='',stderr_template='{program}: (35) '+message+'\n')
 raw=(root/'tests/tls/reference-policy.json').read_bytes()
-check('tls-reference-projection-bytes',hashlib.sha256(raw).hexdigest()=='47a0b3a2b208b50b2c54cc835856a8fe244dc2fbff019e1d53ded9b9514083a2')
+check('tls-reference-projection-bytes',hashlib.sha256(raw).hexdigest()=='3379f2a2ef4376d6350a125cc07a78331b9d4a81f6aa7e70ed06c33da8bcce23')
 data=json.loads(raw)
 try:valid(data);check('tls-reference-projection-intent',True)
 except (AssertionError,KeyError,TypeError,ValueError):check('tls-reference-projection-intent',False)
@@ -53,6 +53,11 @@ for label,rehash in [('stale-output',False),('rehashed-argv',True)]:
  try:valid(mutation);caught=False
  except (AssertionError,KeyError,TypeError,ValueError):caught=True
  check('tls-reference-guard-'+label,caught)
+# Binary identity alone is insufficient when dynamic runtime pins change.
+mutation=copy.deepcopy(data);mutation['oracle']['pin_sha256']='0'*64
+try:valid(mutation);caught=False
+except (AssertionError,KeyError,TypeError,ValueError):caught=True
+check('tls-reference-guard-stale-oracle',caught)
 if failed:raise SystemExit(1)
 source=root/'src/tls_policy_driver.lu'
 if not source.exists():
