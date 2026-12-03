@@ -32,7 +32,9 @@ def cases():
  row('maxtime-half',['-m','0.5'],[HOLD],limits=[500])
  row('maxtime-zero',['-m','0'],[late()])
  row('maxtime-ok',['-m','5'])
- row('maxtime-drip',['-m','1'],[{'ops':[('send',b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n'),('drip',b'x',.1,30)]}],limits=[1000])
+ # Send the exact ten-byte prefix early, then leave a guard across the
+ # one-second end. Later drips still expose a disabled/extended deadline.
+ row('maxtime-drip',['-m','1'],[{'ops':[('send',b'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n'),('send',b'xxxx'),('sleep',.1),('send',b'xxx'),('sleep',.1),('send',b'xxx'),('sleep',1.3),('drip',b'x',.1,30),('hold',)]}],limits=[1000])
  row('maxtime-retry',['-m','0.5','--retry','1'],[HOLD,HOLD],limits=[500,500])
  row('maxtime-redirect',['-m','1','-L'],[RD(),HOLD],urls=['{A}/start'],limits=[1000])
  row('maxtime-upload',['-m','1','-T','big8','-H','Expect:'],[NOREAD],inputs={'big8':b'u'*(8<<20)},limits=[1000])
