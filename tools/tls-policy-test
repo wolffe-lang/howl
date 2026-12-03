@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Pure TLS policy process rows beside immutable oracle byte projections.
+
+No TLS peer or system curl is run here. The policy driver is not howl's CLI.
+"""
+import argparse,copy,hashlib,json,os,pathlib,subprocess,tempfile,tomllib
+root=pathlib.Path(__file__).resolve().parent.parent
+p=argparse.ArgumentParser();p.add_argument('--howl',default=str(root/'target/native/howl'));a=p.parse_args()
+failed=[]
+def check(name,ok,detail=''):
+ print(('PASS ' if ok else 'FAIL ')+name+(' '+detail if detail else ''),flush=True)
+ if not ok:failed.append(name)
+def digest(x):return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+profiles={
+ 'prior-omission':(['--http2-prior-knowledge'],['6832'],'','prior-omit','HTTP/2 over TLS requires negotiated h2','tls-prior-omission-policy35'),
+ 'prior-no-alpn':(['--http2-prior-knowledge','--no-alpn'],[],'','prior-no-alpn','HTTP/2 over TLS requires negotiated h2','tls-prior-no-alpn-policy35'),
+ 'unoffered-selection':(['--http1.1'],['687474702f312e31'],'6832','unoffered','TLS handshake failed: illegal_parameter','tls-unoffered-error-policy35'),
+}
+common=['--cacert','pki/root.pem','--resolve','a.test:18780:127.0.0.1','--resolve','b.test:18780:127.0.0.1','--resolve','a.test:18781:127.0.0.1','https://a.test:18780/x']
+fields=[['3a6d6574686f64','474554'],['3a736368656d65','6874747073'],['3a617574686f72697479','612e746573743a3138373830'],['3a70617468','2f78'],['757365722d6167656e74','6375726c2f382e32332e30'],['616363657074','2a2f2a']]
+def valid(data):
+ assert data['schema']==1 and len(data['pairs'])==3
+ assert {r['name'] for r in data['pairs']}==set(profiles)
+ pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
+ assert data['oracle']['binary_sha256']==pin['binary_sha256'] and data['oracle']['version']==pin['version']=='8.23.0'
+ assert data['oracle']['tls_runtime']=='OpenSSL/3.0.13' and data['oracle']['http2_runtime']=='nghttp2/1.59.0'
+ for row in data['pairs']:
+  flags,offered,selected,command,message,_=profiles[row['name']];r=row['reference'];policy=row['policy']
+  assert digest(r)==row['projection_sha256']
+  assert len(r['source_record_sha256'])==64 and all(c in '0123456789abcdef' for c in r['source_record_sha256'])
+  assert r['argv_tail']==['-q','-sS',*flags,*common]
+  assert (r['exit'],r['stdout_hex'],r['stderr_hex'],r['responses_completed'])==(0,'4f4b','',1)
+  assert r['client_alpn_hex']==offered and r['server_selection_hex']==selected
+  assert (16 in r['client_extensions'])==bool(offered)
+  assert len(r['requests'])==1
+  q=r['requests'][0]
+  assert q['protocol']=='h2' and q['stream']==1 and q['body']=='' and q['fields']==fields
+  assert len(r['http_frames'])==3 and r['http_frames'][-1]['payload']==q['field_block']
+  for frame in r['http_frames']:
+   header=bytes.fromhex(frame['header']);payload=bytes.fromhex(frame['payload'])
+   assert len(header)==9 and int.from_bytes(header[:3],'big')==len(payload)
+  assert policy==dict(driver_command=command,scope='pure-process-only',exit=35,stdout_hex='',stderr_template='{program}: (35) '+message+'\n')
+raw=(root/'tests/tls/reference-policy.json').read_bytes()
+check('tls-reference-projection-bytes',hashlib.sha256(raw).hexdigest()=='47a0b3a2b208b50b2c54cc835856a8fe244dc2fbff019e1d53ded9b9514083a2')
+data=json.loads(raw)
+try:valid(data);check('tls-reference-projection-intent',True)
+except (AssertionError,KeyError,TypeError,ValueError):check('tls-reference-projection-intent',False)
+# A stale digest and a rehashed but wrong argv must both fail: independent intent.
+for label,rehash in [('stale-output',False),('rehashed-argv',True)]:
+ mutation=copy.deepcopy(data);entry=mutation['pairs'][0]
+ if rehash:entry['reference']['argv_tail'].append('-k');entry['projection_sha256']=digest(entry['reference'])
+ else:entry['reference']['stdout_hex']=''
+ try:valid(mutation);caught=False
+ except (AssertionError,KeyError,TypeError,ValueError):caught=True
+ check('tls-reference-guard-'+label,caught)
+if failed:raise SystemExit(1)
+source=root/'src/tls_policy_driver.lu'
+if not source.exists():
+ for spec in profiles.values():check(spec[-1],False,'tier=process kind=missing-driver-no-execution')
+ raise SystemExit(1)
+subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
+(root/'target/tests').mkdir(parents=True,exist_ok=True)
+driver=root/'target/tests/tls-policy-driver'
+build_env=dict(os.environ,WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
+build=subprocess.run([str(root/'.wolf-bin/wolf'),'build','--deny-warnings',str(source),'-o',str(driver)],cwd=root,env=build_env)
+if build.returncode:
+ for spec in profiles.values():check(spec[-1],False,'tier=process kind=driver-compile-no-execution')
+ raise SystemExit(1)
+with tempfile.TemporaryDirectory(prefix='tls-policy-',dir=root/'target') as d:
+ work=pathlib.Path(d);home=work/'home';home.mkdir()
+ env={'PATH':'/usr/bin:/bin','HOME':str(home),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ('http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','CURL_HOME','XDG_CONFIG_HOME','CURL_CA_BUNDLE','SSL_CERT_FILE','SSL_CERT_DIR')}}
+ for alias in ('curl','howl','other-client'):
+  exe=work/alias;exe.symlink_to(driver)
+  for row in data['pairs']:
+   policy=row['policy'];label=profiles[row['name']][-1]
+   r=subprocess.run([str(exe),policy['driver_command']],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+   want=(policy['exit'],bytes.fromhex(policy['stdout_hex']),policy['stderr_template'].format(program=alias).encode())
+   check(label,(r.returncode,r.stdout,r.stderr)==want,'tier=process invocation='+alias)
+  for command,code,out,err in [
+   ('ordinary-omit',0,b'http/1.1\n',b''),('selected-h2',0,b'h2\n',b''),
+   ('cert-signature',60,b'',f'{alias}: (60) TLS certificate verification failed: bad_signature\n'.encode()),
+   ('cv-signature',35,b'',f'{alias}: (35) TLS CertificateVerify failed: bad_signature\n'.encode()),
+   ('legacy-signature',2,b'',b'unqualified TLS facts\n'),('legacy-closed',2,b'',b'unqualified TLS facts\n')]:
+   r=subprocess.run([str(exe),command],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+   check('tls-driver-'+command,(r.returncode,r.stdout,r.stderr)==(code,out,err),'invocation='+alias)
+ # Actual CLI still refuses TLS options and HTTPS: no hollow feature activation.
+ howl=pathlib.Path(a.howl).resolve();exe=work/'actual-howl';exe.symlink_to(howl)
+ for flag in ('--http2','--http2-prior-knowledge','--no-alpn','--insecure','--cacert'):
+  r=subprocess.run([str(exe),'-q','-sS',flag,'https://a.test/x'],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+  check('tls-cli-not-enabled-'+flag[2:],(r.returncode,r.stdout,r.stderr)==(2,b'',f'actual-howl: not yet implemented: {flag}\n'.encode()))
+ r=subprocess.run([str(exe),'-q','-sS','https://a.test/x'],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+ check('tls-cli-https-still-refused',(r.returncode,r.stdout,r.stderr)==(3,b'',b'actual-howl: (3) URL rejected: malformed or unsupported cleartext URL\n'))
+raise SystemExit(int(bool(failed)))
