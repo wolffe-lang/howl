@@ -256,7 +256,11 @@ pub fn groups(args: List[str]) -> List[Options] {
                 return close(take o, take done)
             }
             // The duration diagnostic keeps --max-time as it was spelled.
-            let spell = if t[n].short == "" || t[n].key == "max-time" then copy arg else "-{t[n].short}"
+            let spell = if t[n].short == "" || t[n].key == "max-time" {
+                copy arg
+            } else {
+                "-{t[n].short}"
+            }
             var value = ""
             if t[n].value {
                 if i >= args.len {
@@ -783,7 +787,11 @@ fn apply_value(mut o: Options, key: str, spell: str, value: str) {
             o.problem = "option {spell}: expected a {kind} numerical parameter"
             o.hint = true
         }
-    } else if key == "retry-delay" || key == "retry-max-time" || key == "expect100-timeout" || key == "connect-timeout" || key == "max-time" {
+    } else if key == "retry-delay" ||
+        key == "retry-max-time" ||
+        key == "expect100-timeout" ||
+        key == "connect-timeout" ||
+        key == "max-time" {
         let ms = duration(value)
         if ms < 0 {
             o.problem = "option {spell}: expected a proper numerical parameter"

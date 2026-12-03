@@ -922,7 +922,10 @@ fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> net.So
     if within == 0 || o.max_ms > 0 && o.max_ms < within { within = o.max_ms }
     var socket = net.Socket { fd: -1 }
     if within > 0 {
-        socket = net.connect_within("{endpoint.host}:{endpoint.port}", time.millis(within)) else |e| match e {
+        socket = net.connect_within(
+            "{endpoint.host}:{endpoint.port}",
+            time.millis(within),
+        ) else |e| match e {
             timeout => { return ConnectTimeout(time.as_millis(time.elapsed(began))) },
             refused => { return Refused(time.as_millis(time.elapsed(began))) },
             _ => { return io },

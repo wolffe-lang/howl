@@ -219,7 +219,11 @@ fn exchange(
             } else {
                 "{r.downloaded} bytes"
             }
-            diagnostic(o, 28, "Operation timed out after {ms} milliseconds with {received} received")
+            diagnostic(
+                o,
+                28,
+                "Operation timed out after {ms} milliseconds with {received} received",
+            )
             code = 28
         },
         Refused(ms) => {
