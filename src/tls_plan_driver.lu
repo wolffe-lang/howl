@@ -1,0 +1,58 @@
+//! member: false
+
+// Test-only composition of pure facts. Not a TLS client or user-facing CLI.
+use tls_plan
+use tls_policy
+
+fn roots() -> tls_plan.RootIntent {
+    tls_plan.root_intent(["pki/root.pem"], [], "", "", "", "", "")
+}
+
+fn key() -> tls_plan.CacheIntent {
+    tls_plan.cache_intent("https", "a.test", 443, "direct", tls_policy.mode_h1(),
+        "http/1.1", true, roots(), "root-snapshot")
+}
+
+fn main() -> int {
+    let args = env_args()
+    if args.len != 1 { return 64 }
+    let command = args[0]
+    if command == "identity" {
+        let p = tls_plan.dns_peer("A.TEST.", "b.test:443", "127.0.0.1", 8443)
+        if !p.known { return 2 }
+        print("reference={p.reference_host};sni={p.server_name};host={p.host_field};dial={p.dial_host}:{p.dial_port}")
+        return 0
+    }
+    if command == "ip" {
+        let p = tls_plan.ip_peer([127 as byte, 0 as byte, 0 as byte, 1 as byte], "elsewhere", "route.test", 443)
+        if !p.known { return 2 }
+        print("sni={p.server_name};address-bytes={p.reference_address.len};host={p.host_field};dial={p.dial_host}")
+        return 0
+    }
+    if command == "missing-insecure" || command == "garbage-insecure" || command == "garbage-strict" {
+        let exists = command != "missing-insecure"
+        let verify = command == "garbage-strict"
+        let p = tls_plan.file_action(roots(), verify, exists, tls_plan.pem_invalid())
+        if !p.known { return 2 }
+        let decode = if p.decode_pem then "yes" else "no"
+        let text = "plan-local-file={p.local_code};decode={decode}\n"
+        let fd = if p.local_code == 0 then 1 else 2
+        fs_write_chunk(fd, text.bytes()) else |_| { return 23 }
+        return p.local_code
+    }
+    var a = key(), b = key()
+    if command == "cache-case" { b.origin_host = "A.TEST" }
+    else if command == "cache-dot" { b.origin_host = "a.test." }
+    else if command == "cache-file-copy" { b.ca_file = "pki/copy.pem" }
+    else if command == "cache-cli-bundle" { b.file_origin = "curl-ca-bundle" }
+    else if command == "cache-bundle-cli" { a.file_origin = "curl-ca-bundle" }
+    else if command == "cache-cli-ssl" { b.file_origin = "ssl-cert-file" }
+    else if command == "cache-verify-partition" { b.verify_peer = false }
+    else if command != "cache-same" { return 64 }
+    let relation = tls_plan.cache_relation(a, b)
+    let text = if relation == tls_plan.cache_same() { "same" }
+        else if relation == tls_plan.cache_different() { "different" }
+        else { "unqualified" }
+    print("{text}")
+    0
+}

@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Pure TLS plan integration beside exact projected reference data; no live TLS."""
+import argparse,copy,hashlib,json,os,pathlib,subprocess,tempfile
+root=pathlib.Path(__file__).resolve().parent.parent
+p=argparse.ArgumentParser();p.add_argument('--howl',default=str(root/'target/native/howl'));a=p.parse_args();failed=[]
+def check(name,ok,detail=''):
+ print(('PASS ' if ok else 'FAIL ')+name+(' '+detail if detail else ''),flush=True)
+ if not ok:failed.append(name)
+def digest(x):return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+def expected_rows():
+ def flags():return ['--http1.1','--resolve','a.test:18780:127.0.0.1','--resolve','a.test.:18780:127.0.0.1','-w','|num_connects=%{num_connects}|\\n']
+ one='https://a.test:18780/one';two='https://a.test:18780/two'
+ def group(file,url,directory=None):return flags()+([] if file is None else ['--cacert',file])+([] if directory is None else ['--capath',directory])+[url]
+ def spec(args,connections,env=None,code=0):return dict(argv=['-q','-sS']+args,connections=connections,env=env or {},code=code)
+ return {
+ 'cache-identical-control':spec(group('pki/root.pem',one)+[two],[1,1]),
+ 'cache-cacert-byte-copy':spec(group('pki/root.pem',one)+['--next']+group('pki/copy.pem',two),[1,2]),
+ 'cache-cacert-path-synonym':spec(group('pki/root.pem',one)+['--next']+group('./pki/root.pem',two),[1,2]),
+ 'cache-origin-case':spec(group('pki/root.pem',one)+['https://A.TEST:18780/two'],[1,1]),
+ 'cache-origin-final-dot':spec(group('pki/root.pem',one)+['https://a.test.:18780/two'],[1,2]),
+ 'cache-origin-dot-return':spec(group('pki/root.pem',one)+['https://a.test.:18780/two','https://a.test:18780/three'],[1,2,1]),
+ 'cache-effective-file-cli-to-env':spec(group('pki/root.pem',one)+['--next']+group(None,two),[1,1],{'CURL_CA_BUNDLE':'pki/root.pem'}),
+ 'cache-capath-copy':spec(group('pki/other.pem',one,'pki/hashed-A')+['--next']+group('pki/other.pem',two,'pki/hashed-B'),[1,2]),
+ 'trust-ssl-dir-colon':spec(group('pki/other.pem',one),[],{'SSL_CERT_DIR':'pki/empty-dir:pki/hashed-A'},60),
+ 'trust-ssl-dir-empty-components':spec(group('pki/other.pem',one),[],{'SSL_CERT_DIR':':pki/empty-dir:'},60),
+ 'trust-empty-cacert-value':spec(group('',one),[],code=2),
+ 'trust-env-combined':spec(group(None,one),[],{'CURL_CA_BUNDLE':'pki/other.pem','SSL_CERT_FILE':'pki/root.pem','SSL_CERT_DIR':'pki/hashed-A'},60),
+ }
+def valid(data):
+ assert data['schema']==1 and data['oracle_pin_sha256']==hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest()
+ expected=expected_rows();assert len(data['rows'])==12 and {x['name'] for x in data['rows']}==set(expected)
+ for row in data['rows']:
+  r=row['reference'];want=expected[row['name']]
+  assert row['projection_sha256']==digest(r) and r['argv_tail']==want['argv'] and r['ca_environment']==want['env'] and r['exit']==want['code']
+  assert r['root_sha256']==r['copy_sha256']
+  assert [q['connection'] for q in r['requests']]==['18780:'+str(i) for i in want['connections']]
+  if want['code']==0:
+   seen=set();out=b''
+   for n in want['connections']:
+    out+=b'OK|num_connects='+ (b'0' if n in seen else b'1')+b'|\n';seen.add(n)
+   assert bytes.fromhex(r['stdout_hex'])==out and r['stderr_hex']==''
+   assert len(r['clienthellos'])==len(seen) and all(h['sni']=='a.test' for h in r['clienthellos'])
+  else:
+   assert not r['requests'] and r['stderr_hex']
+   assert bytes.fromhex(r['stdout_hex'])==(b'' if want['code']==2 else b'|num_connects=1|\n')
+raw=(root/'tests/tls/plan_reference.json').read_bytes();data=json.loads(raw)
+check('tls-plan-reference-bytes',hashlib.sha256(raw).hexdigest()=='a2a065946821733d907ff46c15aafd05216656367347df4d3363fb27af490a8c')
+try:valid(data);check('tls-plan-reference-intent',True)
+except (AssertionError,ValueError,KeyError,TypeError):check('tls-plan-reference-intent',False)
+for name in ('argv','pin','connection'):
+ d=copy.deepcopy(data)
+ if name=='pin':d['oracle_pin_sha256']='0'*64
+ elif name=='argv':d['rows'][0]['reference']['argv_tail'].append('-k');d['rows'][0]['projection_sha256']=digest(d['rows'][0]['reference'])
+ else:d['rows'][0]['reference']['requests'][1]['connection']='18780:1';d['rows'][0]['projection_sha256']=digest(d['rows'][0]['reference'])
+ try:valid(d);caught=False
+ except (AssertionError,ValueError,KeyError,TypeError):caught=True
+ check('tls-plan-reference-guard-'+name,caught)
+if failed:raise SystemExit(1)
+subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
+(root/'target/tests').mkdir(parents=True,exist_ok=True);driver=root/'target/tests/tls-plan-driver'
+env=dict(os.environ,WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
+build=subprocess.run([str(root/'.wolf-bin/wolf'),'build','--deny-warnings',str(root/'src/tls_plan_driver.lu'),'-o',str(driver)],cwd=root,env=env)
+if build.returncode:print('FAIL tls-plan-process-build',flush=True);raise SystemExit(1)
+rows=[
+ ('identity',0,b'reference=a.test;sni=a.test;host=b.test:443;dial=127.0.0.1:8443\n',b'','tls-plan-url-vs-host'),
+ ('ip',0,b'sni=;address-bytes=4;host=elsewhere;dial=route.test\n',b'','tls-plan-ip-no-sni'),
+ ('missing-insecure',2,b'',b'plan-local-file=2;decode=no\n','tls-plan-cacert-missing-insecure2'),
+ ('garbage-insecure',0,b'plan-local-file=0;decode=no\n',b'','tls-plan-unused-garbage-insecure0'),
+ ('garbage-strict',77,b'',b'plan-local-file=77;decode=no\n','tls-plan-unused-garbage-insecure0'),
+ ('cache-same',0,b'same\n',b'','tls-plan-cache-equivalence'),
+ ('cache-case',0,b'same\n',b'','tls-plan-cache-equivalence'),
+ ('cache-dot',0,b'different\n',b'','tls-plan-cache-equivalence'),
+ ('cache-file-copy',0,b'different\n',b'','tls-plan-cache-equivalence'),
+ ('cache-cli-bundle',0,b'same\n',b'','tls-plan-cache-equivalence'),
+ ('cache-bundle-cli',0,b'unqualified\n',b'','tls-plan-cache-equivalence'),
+ ('cache-cli-ssl',0,b'unqualified\n',b'','tls-plan-cache-equivalence'),
+ ('cache-verify-partition',0,b'different\n',b'','tls-plan-cache-trust-route-mode-partitions'),
+]
+with tempfile.TemporaryDirectory(prefix='tls-plan-',dir=root/'target') as d:
+ work=pathlib.Path(d);home=work/'home';home.mkdir()
+ child_env={'PATH':'/usr/bin:/bin','HOME':str(home),'SHELL':'/bin/sh','LC_ALL':'C',**{k:'' for k in ('http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY','CURL_HOME','XDG_CONFIG_HOME','CURL_CA_BUNDLE','SSL_CERT_FILE','SSL_CERT_DIR')}}
+ for alias in ('curl','howl','plan-client'):
+  exe=work/alias;exe.symlink_to(driver)
+  for command,code,out,err,name in rows:
+   p=subprocess.run([str(exe),command],cwd=work,env=child_env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+   check(name,(p.returncode,p.stdout,p.stderr)==(code,out,err),'tier=process invocation='+alias+' case='+command)
+ exe=work/'actual-howl';exe.symlink_to(pathlib.Path(a.howl).resolve())
+ for flag in ('-k','--no-insecure','--cacert','--capath','--resolve','--connect-to'):
+  p=subprocess.run([str(exe),'-q','-sS',flag,'https://a.test/x'],cwd=work,env=child_env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+  check('tls-plan-cli-still-not-yet-'+flag.lstrip('-'),(p.returncode,p.stdout,p.stderr)==(2,b'',f'actual-howl: not yet implemented: {flag}\n'.encode()))
+raise SystemExit(int(bool(failed)))

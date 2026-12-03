@@ -1,0 +1,664 @@
+{
+  "schema": 1,
+  "scope": "reference field projections and pure-process plans; not live howl TLS",
+  "oracle_pin_sha256": "cddc77b3dc6a8fa3a040da35dff9e9cdad88078ef1200959473897c74e4e022c",
+  "rows": [
+    {
+      "name": "cache-cacert-byte-copy",
+      "source_record_sha256": "eeb3cb2e8f0d48edf65a37a10a5c8f7dc11d2e00a844b5e8e2f7c81a6ae2a767",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "--next",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/copy.pem",
+          "https://a.test:18780/two"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:2",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          },
+          {
+            "connection": "18780:2",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "9ad299ac0a82998064eea8c959d90f8a24090bd7c927e6063d791889644bbb4c"
+    },
+    {
+      "name": "cache-cacert-path-synonym",
+      "source_record_sha256": "5e8149ccddee4e29750f51412ae86248d1402f6352eed282d8b2020eb599dbfa",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "--next",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "./pki/root.pem",
+          "https://a.test:18780/two"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:2",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          },
+          {
+            "connection": "18780:2",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "ca5b3b7c813854b2bdbd57b44ec059c0eec0a2004730e16d36556e77f2382c9f"
+    },
+    {
+      "name": "cache-capath-copy",
+      "source_record_sha256": "61b667ee5867d79ba35c550eae224e585c5816f979e674d14845986bf618ac08",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/other.pem",
+          "--capath",
+          "pki/hashed-A",
+          "https://a.test:18780/one",
+          "--next",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/other.pem",
+          "--capath",
+          "pki/hashed-B",
+          "https://a.test:18780/two"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:2",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          },
+          {
+            "connection": "18780:2",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "5726032e14151da791b75aa3fdfb2497771fedc92213e10a1599c2c53e3421ed"
+    },
+    {
+      "name": "cache-effective-file-cli-to-env",
+      "source_record_sha256": "74f48180b7cf579f94061275694a450a1cd6517eada7b06b9e8dddc8a426586f",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "--next",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "https://a.test:18780/two"
+        ],
+        "ca_environment": {
+          "CURL_CA_BUNDLE": "pki/root.pem"
+        },
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d307c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "f373fdf36b66ab0c352e4f122284b2cecae70ab4bf5e63517dc3079e50efec0a"
+    },
+    {
+      "name": "cache-identical-control",
+      "source_record_sha256": "c0c23186a763edbc347dafe8b05757aa956162dfbd8dc44f5723b12dd755e9cc",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "https://a.test:18780/two"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d307c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "ed5b092b99eb66b534992ba54d38d2b065a57fe8ffe511935dbbeba3badabc30"
+    },
+    {
+      "name": "cache-origin-case",
+      "source_record_sha256": "489ffa64b60fba7614fed209779e71fff7fbca2c81ca46cd59821557bebaa838",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "https://A.TEST:18780/two"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d307c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20412e544553543a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "01f39a64412f2bf7666e3aa0c550b356badcce5e4f19766d87d9da2cb7e382ee"
+    },
+    {
+      "name": "cache-origin-dot-return",
+      "source_record_sha256": "5c432e3192e02a786c0284f5c6dadc2645efbb7a43c55d1a675b818c287d3d0d",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "https://a.test.:18780/two",
+          "https://a.test:18780/three"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d307c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:2",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573742e3a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f746872656520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          },
+          {
+            "connection": "18780:2",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "e6baa4021eaf2a89d0459cd1dddb65732fe3600c7586c0d44a9b2f1fb925a171"
+    },
+    {
+      "name": "cache-origin-final-dot",
+      "source_record_sha256": "78decf5f952b2bd54ed6efc4547759bad8f81745c3337ea79fc9b138a5cb5ea1",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/root.pem",
+          "https://a.test:18780/one",
+          "https://a.test.:18780/two"
+        ],
+        "ca_environment": {},
+        "exit": 0,
+        "stdout_hex": "4f4b7c6e756d5f636f6e6e656374733d317c0a4f4b7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "",
+        "requests": [
+          {
+            "connection": "18780:1",
+            "protocol": "http/1.1",
+            "head": "474554202f6f6e6520485454502f312e310d0a486f73743a20612e746573743a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          },
+          {
+            "connection": "18780:2",
+            "protocol": "http/1.1",
+            "head": "474554202f74776f20485454502f312e310d0a486f73743a20612e746573742e3a31383738300d0a557365722d4167656e743a206375726c2f382e32332e300d0a4163636570743a202a2f2a0d0a0d0a",
+            "body": "",
+            "wire_body": ""
+          }
+        ],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          },
+          {
+            "connection": "18780:2",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "2b96e36f7203b0cc4d90284b290b623628a185f1e7910a9f26a9528603497dab"
+    },
+    {
+      "name": "trust-empty-cacert-value",
+      "source_record_sha256": "1e9250feaceb21cfb6b9ecd12698d1e2561a55dee9f4ce0907004bcc363f4c03",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "",
+          "https://a.test:18780/one"
+        ],
+        "ca_environment": {},
+        "exit": 2,
+        "stdout_hex": "",
+        "stderr_hex": "6375726c3a205468652066696c652027272070726f766964656420746f202d2d63616365727420646f6573206e6f742065786973740a6375726c3a206f7074696f6e202d2d6361636572743a206973206261646c79207573656420686572650a6375726c3a2074727920276375726c202d2d68656c7027206f7220276375726c202d2d6d616e75616c2720666f72206d6f726520696e666f726d6174696f6e0a",
+        "requests": [],
+        "clienthellos": [],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "1ef5e5dc3c45915fde5ec1762a5ce33c60f36d88687bc2cd990d2517f4d7e4c4"
+    },
+    {
+      "name": "trust-env-combined",
+      "source_record_sha256": "1e42d4ab2d8db05ed132354feb5b137b0b6ffa1ebed8aded2f7788a671246c01",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "https://a.test:18780/one"
+        ],
+        "ca_environment": {
+          "CURL_CA_BUNDLE": "pki/other.pem",
+          "SSL_CERT_DIR": "pki/hashed-A",
+          "SSL_CERT_FILE": "pki/root.pem"
+        },
+        "exit": 60,
+        "stdout_hex": "7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "6375726c3a20283630292053534c206365727469666963617465204f70656e53534c2076657269667920726573756c743a20756e61626c6520746f20676574206c6f63616c2069737375657220636572746966696361746520283230290a4d6f72652064657461696c7320686572653a2068747470733a2f2f6375726c2e73652f646f63732f73736c63657274732e68746d6c0a0a6375726c206661696c656420746f2076657269667920746865206c65676974696d616379206f66207468652073657276657220616e64207468657265666f726520636f756c64206e6f740a65737461626c69736820612073656375726520636f6e6e656374696f6e20746f2069742e20546f206c6561726e206d6f72652061626f7574207468697320736974756174696f6e20616e640a686f7720746f206669782069742c20706c65617365207669736974207468652077656270616765206d656e74696f6e65642061626f76652e0a",
+        "requests": [],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "9df984d8947ea83eeeec53d1c0bf88b28b02e0095568596fd6a83ae1d430040d"
+    },
+    {
+      "name": "trust-ssl-dir-colon",
+      "source_record_sha256": "bcab09d71c20d5065afc2a0c9d66df206fd62b527700e1b324050ed8570ea67f",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/other.pem",
+          "https://a.test:18780/one"
+        ],
+        "ca_environment": {
+          "SSL_CERT_DIR": "pki/empty-dir:pki/hashed-A"
+        },
+        "exit": 60,
+        "stdout_hex": "7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "6375726c3a20283630292053534c206365727469666963617465204f70656e53534c2076657269667920726573756c743a20756e61626c6520746f20676574206c6f63616c2069737375657220636572746966696361746520283230290a4d6f72652064657461696c7320686572653a2068747470733a2f2f6375726c2e73652f646f63732f73736c63657274732e68746d6c0a0a6375726c206661696c656420746f2076657269667920746865206c65676974696d616379206f66207468652073657276657220616e64207468657265666f726520636f756c64206e6f740a65737461626c69736820612073656375726520636f6e6e656374696f6e20746f2069742e20546f206c6561726e206d6f72652061626f7574207468697320736974756174696f6e20616e640a686f7720746f206669782069742c20706c65617365207669736974207468652077656270616765206d656e74696f6e65642061626f76652e0a",
+        "requests": [],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "32d2d25be708c40553115865feb9c94f96e70d608376068f834708d76570dbc8"
+    },
+    {
+      "name": "trust-ssl-dir-empty-components",
+      "source_record_sha256": "c731a270a8d9e7ab1b658221e204a99da51626ce4957ac7d03a4770497e154db",
+      "reference": {
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test.:18780:127.0.0.1",
+          "-w",
+          "|num_connects=%{num_connects}|\\n",
+          "--cacert",
+          "pki/other.pem",
+          "https://a.test:18780/one"
+        ],
+        "ca_environment": {
+          "SSL_CERT_DIR": ":pki/empty-dir:"
+        },
+        "exit": 60,
+        "stdout_hex": "7c6e756d5f636f6e6e656374733d317c0a",
+        "stderr_hex": "6375726c3a20283630292053534c206365727469666963617465204f70656e53534c2076657269667920726573756c743a20756e61626c6520746f20676574206c6f63616c2069737375657220636572746966696361746520283230290a4d6f72652064657461696c7320686572653a2068747470733a2f2f6375726c2e73652f646f63732f73736c63657274732e68746d6c0a0a6375726c206661696c656420746f2076657269667920746865206c65676974696d616379206f66207468652073657276657220616e64207468657265666f726520636f756c64206e6f740a65737461626c69736820612073656375726520636f6e6e656374696f6e20746f2069742e20546f206c6561726e206d6f72652061626f7574207468697320736974756174696f6e20616e640a686f7720746f206669782069742c20706c65617365207669736974207468652077656270616765206d656e74696f6e65642061626f76652e0a",
+        "requests": [],
+        "clienthellos": [
+          {
+            "connection": "18780:1",
+            "sni": "a.test",
+            "alpn": [
+              "687474702f312e31"
+            ]
+          }
+        ],
+        "root_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1",
+        "copy_sha256": "6de69ce15b935562568a954458fb0a22f1e4c2dcdd76f109ebe1cd79af213da1"
+      },
+      "projection_sha256": "6cf449568133df3e6e1907a3704ffdca720ff272caede933601f7902df04e98c"
+    }
+  ]
+}
