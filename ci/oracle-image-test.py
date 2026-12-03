@@ -5,6 +5,7 @@ as a fetch failure (status 75), never as a gate verdict."""
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -138,4 +139,5 @@ if __name__ == '__main__':
     suite = unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromTestCase(OracleImage), unittest.defaultTestLoader.loadTestsFromTestCase(FetchBudget)])
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     print(('PASS' if result.wasSuccessful() else 'FAIL') + ' oracle-image')
-    raise SystemExit(not result.wasSuccessful())
+    evidence = subprocess.run([sys.executable, '-I', str(ROOT / 'ci/evidence-test.py')])
+    raise SystemExit(not result.wasSuccessful() or evidence.returncode != 0)
