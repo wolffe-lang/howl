@@ -47,6 +47,17 @@ pub fn mode_h2() -> int { 2 }
 /// HTTP/2-only TLS policy requiring a selected h2 value.
 pub fn mode_prior() -> int { 3 }
 
+/// Fold already parsed mode requests in order; the last known mode wins.
+/// Empty is auto; any unknown request is -1/unqualified. Does not parse flags.
+pub fn select_mode(requests: List[int]) -> int {
+    var selected = mode_auto()
+    for mode in requests {
+        if mode < 0 || mode > 3 { return -1 }
+        selected = mode
+    }
+    selected
+}
+
 /// Authentication has not completed; no application action is authorized.
 pub fn action_wait() -> int { 0 }
 
