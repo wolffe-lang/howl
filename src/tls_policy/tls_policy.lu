@@ -2,11 +2,14 @@
 // A future adapter must establish the phase/category from a released typed API.
 // No caller may turn legacy named() words into a guessed category here.
 
+/// Ordered protocol labels; unknown modes have known=false and no names.
 pub struct Offer {
     known: bool,
     names: List[str],
 }
 
+/// Wait/use/refuse/unqualified outcome; only use has a protocol and code0.
+/// Wait/unqualified carry code-1, never an implied successful process exit.
 pub struct Decision {
     action: int,
     protocol: str,
@@ -14,6 +17,9 @@ pub struct Decision {
     message: str,
 }
 
+/// Howl-owned qualified-category facts, not a replacement std FailureInfo.
+/// alert=-1 is absent; protected describes only a peer alert. empty_auth means
+/// a no-credentials client response actually completed, not just requested.
 pub struct FailureView {
     kind: int,
     word: str,
@@ -22,21 +28,31 @@ pub struct FailureView {
     empty_auth: bool,
 }
 
+/// A complete stderr line, or unqualified/code-1/empty text; performs no I/O.
 pub struct Diagnostic {
     qualified: bool,
     code: int,
     text: str,
 }
 
+/// Default TLS preference: h2, then HTTP/1.1.
 pub fn mode_auto() -> int { 0 }
+/// Explicit HTTP/1.1-only TLS offer.
 pub fn mode_h1() -> int { 1 }
+/// HTTP/2 preference with ordinary HTTP/1.1 fallback.
 pub fn mode_h2() -> int { 2 }
+/// HTTP/2-only TLS policy requiring a selected h2 value.
 pub fn mode_prior() -> int { 3 }
+/// Authentication has not completed; no application action is authorized.
 pub fn action_wait() -> int { 0 }
+/// A completed library result authorizes dispatch to the named protocol.
 pub fn action_use() -> int { 1 }
+/// A known policy refusal; do not write HTTP bytes.
 pub fn action_refuse() -> int { 2 }
+/// Missing/inconsistent facts; neither dispatch nor an invented error code.
 pub fn action_unqualified() -> int { 3 }
 
+/// Ordered labels for a known mode, or known=false; no wire encoding/parser.
 pub fn offers(mode: int, alpn: bool) -> Offer {
     if mode < 0 || mode > 3 { return Offer { known: false, names: [] } }
     if !alpn { return Offer { known: true, names: [] } }
@@ -75,18 +91,28 @@ pub fn decide(mode: int, alpn: bool, complete: bool, selected: str) -> Decision 
 }
 
 // Private-to-howl category numbers, NOT std stage/reason discriminants.
+/// Known non-certificate handshake failure category, rendered as35.
 pub fn kind_handshake() -> int { 1 }
+/// Known certificate-path/policy failure category, rendered as60.
 pub fn kind_certificate() -> int { 2 }
+/// Known CertificateVerify failure category, rendered as35.
 pub fn kind_certificate_verify() -> int { 3 }
+/// Known server Finished verification failure category, rendered as35.
 pub fn kind_finished() -> int { 4 }
+/// Known TLS application receive failure category, rendered as56.
 pub fn kind_receive() -> int { 5 }
+/// Known TLS application send failure category, rendered as55.
 pub fn kind_send() -> int { 6 }
+/// Client-auth rejection, qualified only by protected116 and empty reply.
 pub fn kind_client_auth() -> int { 7 }
 
+/// Construct non-alert facts; kind must come from established typed context.
 pub fn failure(kind: int, word: str) -> FailureView {
     FailureView { kind: kind, word: word, alert: -1, protected: false, empty_auth: false }
 }
 
+/// Construct peer-alert facts. word is std helper metadata, never wire text.
+/// The caller supplies actual protection/auth-reply provenance; no inference.
 pub fn alert_failure(kind: int, word: str, alert: int, protected: bool, empty_auth: bool) -> FailureView {
     FailureView { kind: kind, word: word, alert: alert, protected: protected, empty_auth: empty_auth }
 }
