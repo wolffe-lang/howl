@@ -123,13 +123,12 @@ class Server:
   if held:
    # Fill a listener we never accept from: a further dial must wait, on loopback.
    addr=('127.0.0.1',18783)
-   s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(addr);s.listen(0);self.socks.append(s)
-   for _ in range(4):
-    c=socket.socket();c.setblocking(False)
+   s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(addr);s.listen(1);self.socks.append(s)
+   for _ in range(16):
+    c=socket.socket();c.settimeout(.1);self.fillers.append(c)
     try:c.connect(addr)
-    except (BlockingIOError,InterruptedError):pass
-    self.fillers.append(c)
-   self.stop.wait(.3)
+    except socket.timeout:break
+   else:raise RuntimeError('could not fill held listener queue')
  def accept(self,name,s):
   while not self.stop.is_set():
    try:c,_=s.accept()
