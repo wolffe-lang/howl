@@ -28,3 +28,28 @@ strict-DNS std ALPN probe and fresh live reference/policy captures remain
 unqualified here. No TLS parser, crypto dependency or third-party implementation
 source is added. The generated fixture data and new test code use the project's
 license. The actual howl CLI continues to refuse HTTPS/TLS options.
+
+TLS identity/root/cache plan projections
+plan_reference.json is another explicit field projection, not a fresh capture
+under a newly promoted TLS fixture. It retains all twelve reviewed references'
+argv tails, CA environment, raw stdout/stderr, ordered raw HTTP/1 requests and
+ClientHello connection/SNI/ALPN fields. Source-result and projection digests are
+separate. No private PKI key, timing normalization or library implementation
+source is included. The project oracle pin and the full file bytes are checked.
+
+Observed sequences: identical/case/CLI-to-bundle same-file use one connection;
+different file paths (even a path synonym or identical DER), different indexed
+directories and final-dot origin use two. Returning from dotted to the original
+origin uses its original connection. Case-folded cache origin is NOT the same
+operation as DNS reference normalization: the latter removes a final dot, the
+cache key does not. Provenance is retained; the observed ordered CLI-to-bundle
+same-file transition alone bridges it. Reverse/SSL_CERT_FILE and unresolved
+source mixtures remain unqualified pending their own rows.
+
+The three environment-directory/combined failures show exit60 for THOSE exact
+inputs, not a general suppression/union/empty-component rule. An explicit empty
+cacert argument is exit2. The new pure plans preserve unknown cases; they do not
+load stores or scan directories, and a hash-shaped basename never grants trust.
+FileAction distinguishes unread from invalid PEM; local_code0 is not TLS success.
+All process rows inject planning facts. Actual CLI insecure/CA/routing flags
+remain refused. This is not live TLS/cache acceptance or zero-wire-byte proof.

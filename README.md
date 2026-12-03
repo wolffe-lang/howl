@@ -72,6 +72,12 @@ rows keep three successful oracle byte projections beside deliberate refusal
 expectations; these are not live howl TLS interoperability or zero-wire-byte
 measurements. See [the test scope](tests/tls/README.txt).
 
+A separate pure plan layer keeps URL DNS/IP reference identity apart from Host
+presentation and dial routing, selects root-source metadata, and compares cache
+intent. It performs no file loading, directory scan or certificate validation.
+Only measured cache/source transitions qualify; others remain explicitly
+unqualified. This layer also leaves all TLS and routing CLI flags disabled.
+
 ## Tests and reproducible builds
 
 The fixture listens only on loopback. Every ordinary row compares stdout,
@@ -86,6 +92,7 @@ blanket normalizer.
 tools/check-test
 tools/build
 tools/tls-policy-test
+tools/tls-plan-test
 tools/oracle --only chunks-01
 tools/oracle
 tools/writeout-test

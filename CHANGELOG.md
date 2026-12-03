@@ -2,6 +2,10 @@
 
 ## Unreleased — 2026-12-03
 
+- Add internal TLS identity/root-source/cache plans and twelve reference
+  projections. Preserve provenance, distinguish unread from malformed bundles,
+  and leave unmeasured transitions unqualified. No TLS or routing flag is enabled.
+
 - Add a pure internal TLS policy/diagnostic seam with native, checked and
   interpreter rows, process-level byte checks and three preserved oracle
   success/refusal pairs. Keep ambiguous legacy facts unqualified. This does

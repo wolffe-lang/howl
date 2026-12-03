@@ -25,6 +25,13 @@
   ordinary omission selects HTTP/1.1, while TLS prior knowledge requires h2.
   No TLS parser, verifier, clock or transport. `src/tls_policy_driver.lu` is a
   test-only process seam with explicit injected facts, never a second client.
+- `src/tls_plan/`: pure URL reference/Host/route separation, root-source and
+  unread/loaded-file plans, indexed-name syntax and owned cache candidates.
+  No std TLS records, filesystem I/O, verifier or live pool. ASCII origin case
+  folds for cache comparison but final dots and store path spelling do not;
+  only measured provenance transitions qualify. The test-only driver and
+  `tools/tls-plan-test` compose these facts with twelve exact byte projections
+  and unchanged real CLI refusal checks. No HTTP/2 or TLS feature activation.
 - `src/http1/`: request field ordering, status/header parsing, informational
   responses, content-length/chunked/EOF body framing and typed failures.
   `Result` carries counters, never a body. Each network body read and output
