@@ -5,6 +5,12 @@ name); authentication, cookies, proxies and IPv6;
 the options not in the option table (each refused by name); parallel transfers.
 
 Measured against the oracle and not yet matched; no agreement row claims them:
+- fu-dns and fu-retry-dns: a failed lookup's exit 6 and its timeout retry
+  notice. The bundled standard library exposes no separate resolver, so a
+  lookup failure is not distinguished from other dial failures and name lookup
+  is not inside --connect-timeout or -m's bounded socket I/O.
+- loc-https: a TLS handshake counted as connecting after a redirect. TLS
+  redirects are still refused by name; no timeout row claims that handshake.
 - A config file line naming an option curl has and howl does not yet is
   refused by name before any connection, `not yet implemented: --verbose
   (cfg:1)`, in a -K file and in the default file alike, as such options are
