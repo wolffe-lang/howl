@@ -2,6 +2,18 @@
 
 ## Unreleased — 2026-11-30
 
+- Add `--connect-timeout` and `-m`/`--max-time`, with bounded dials and one
+  standard-library deadline across each attempt's redirects, reads and writes;
+  restart it for a retry and clear old budgets on reused unbounded sockets.
+  Preserve partial output, write-out, timeout notices and retry behavior.
+- Give all five duration options one bounded decimal-prefix grammar, accept
+  trailing dots as a documented difference, and retain each actual option
+  spelling in errors. Pin the oracle's bytes beside independent policy rows.
+- Exercise held dials, drips and stalled uploads in the loopback fixture;
+  compare only explicitly band-checked diagnostic durations structurally,
+  retaining raw stderr. Classify a write I/O failure after its maximum-time
+  deadline as timeout, matching the measured stalled-upload cases.
+
 - Pin wolf 0.2.43 and its bundled standard library, with bounded connects
   and deadline helpers available for the timeout work. Keep the release's
   paired lupin 0.1.63 and test the bundled deadline surface in every unit tier.
