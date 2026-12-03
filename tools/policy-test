@@ -159,11 +159,13 @@ def duration_policy(name,program,row,want):
   if got!=want or r.get('duration_error'):
    failed.append(name);print('FAIL '+name+' '+repr(got)+' '+r.get('duration_error',''),flush=True)
   else:print('PASS '+name,flush=True)
-for opt,label,value,row in timeout_cases.dot_policies():
- spell='-m' if opt=='max-time' else '--'+opt
- error=("curl: option %s: too large number\ncurl: try 'curl --help' or 'curl --manual' for more information\n"%spell).encode()
- if sys.platform.startswith('linux') and oracle.exists():duration_policy('oracle-duration-dot-'+opt+'-'+label,oracle,row,(2,b'',error,[]))
- duration_policy('howl-duration-dot-'+opt+'-'+label,binary,row,(0,b'OK',b'',GETX))
+for opt,label,value,original in timeout_cases.dot_policies():
+ for spell in (['--max-time','-m'] if opt=='max-time' else ['--'+opt]):
+  key='m' if spell=='-m' else opt
+  row=dict(original,name='duration-dot-'+key+'-'+label,args=[spell,value])
+  error=("curl: option %s: too large number\ncurl: try 'curl --help' or 'curl --manual' for more information\n"%spell).encode()
+  if sys.platform.startswith('linux') and oracle.exists():duration_policy('oracle-duration-dot-'+key+'-'+label,oracle,row,(2,b'',error,[]))
+  duration_policy('howl-duration-dot-'+key+'-'+label,binary,row,(0,b'OK',b'',GETX))
 OPERATION=b'curl: (28) Operation timed out after N milliseconds with 0 bytes received\n'
 CONNECTION=b'curl: (28) Connection timed out after N milliseconds\n'
 for row in timeout_cases.dot_semantics():
