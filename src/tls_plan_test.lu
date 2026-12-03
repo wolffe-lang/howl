@@ -1,7 +1,7 @@
 //! member: false
 
 // Pure planning facts, not successful TLS, a second CLI grammar or a verifier.
-// Unknown cache aliases stay unqualified until their independent oracle rows.
+// Only measured aliases qualify; unknown source combinations remain unqualified.
 use tls_plan
 use tls_policy
 
@@ -30,7 +30,7 @@ fn key() -> tls_plan.CacheIntent {
         tls_policy.mode_h1(),
         "http/1.1",
         true,
-        "cli:pki/root.pem",
+        roots(["pki/root.pem"], [], "", "", ""),
         "root-snapshot",
     )
 }
@@ -99,7 +99,8 @@ fn main() -> int {
         missing.known &&
             missing.local_code == 2 &&
             !missing.decode_pem &&
-            tls_plan.file_action(cli, true, false, false).local_code == 2,
+            tls_plan.file_action(cli, true, false, false).local_code == 2 &&
+            tls_plan.file_action(roots([""], [], "", "", ""), true, false, false).local_code == 2,
         "tls-plan-cacert-missing-insecure2",
     )
     let ignored = tls_plan.file_action(cli, false, true, false)
@@ -126,7 +127,9 @@ fn main() -> int {
             by_file.ca_file == "env.pem" &&
             by_file.file_origin == "ssl-cert-file" &&
             defaults.ca_file == "pki/default.pem" &&
-            defaults.file_origin == "default",
+            defaults.file_origin == "default" &&
+            !roots(["pki/other.pem"], [], "", "", "pki/hashed").known &&
+            !roots([], [], "pki/other.pem", "pki/root.pem", "pki/hashed").known,
         "tls-plan-ca-env-order",
     )
     let indexed = roots([], ["old", "pki/hashed"], "", "", "pki/env")
@@ -149,15 +152,26 @@ fn main() -> int {
             !roots([], [], "", "", ":pki/hashed:").known,
         "tls-plan-capath-index-required",
     )
-    var same_data = key(), dotted = key(), upper = key()
-    same_data.store_config = "cli:pki/copy.pem"
+    var same_data = key(), dotted = key(), upper = key(), bundle = key(), ssl_file = key(), synonym = key(), dir_a = key(), dir_b = key()
+    same_data.ca_file = "pki/copy.pem"
+    synonym.ca_file = "./pki/root.pem"
     dotted.origin_host = "a.test."
     upper.origin_host = "A.TEST"
+    bundle.file_origin = "curl-ca-bundle"
+    ssl_file.file_origin = "ssl-cert-file"
+    dir_a.ca_dirs = ["pki/hashed-A"]
+    dir_b.ca_dirs = ["pki/hashed-B"]
+    dir_a.dir_origin = "cli"
+    dir_b.dir_origin = "cli"
     failed += check(
         tls_plan.cache_relation(key(), key()) == tls_plan.cache_same() &&
-            tls_plan.cache_relation(key(), same_data) == tls_plan.cache_unqualified() &&
-            tls_plan.cache_relation(key(), dotted) == tls_plan.cache_unqualified() &&
-            tls_plan.cache_relation(key(), upper) == tls_plan.cache_unqualified(),
+            tls_plan.cache_relation(key(), same_data) == tls_plan.cache_different() &&
+            tls_plan.cache_relation(key(), synonym) == tls_plan.cache_different() &&
+            tls_plan.cache_relation(key(), dotted) == tls_plan.cache_different() &&
+            tls_plan.cache_relation(key(), upper) == tls_plan.cache_same() &&
+            tls_plan.cache_relation(key(), bundle) == tls_plan.cache_same() &&
+            tls_plan.cache_relation(key(), ssl_file) == tls_plan.cache_unqualified() &&
+            tls_plan.cache_relation(dir_a, dir_b) == tls_plan.cache_different(),
         "tls-plan-cache-equivalence",
     )
     var insecure = key(),
@@ -169,7 +183,7 @@ fn main() -> int {
         origin = key(),
         scheme = key()
     insecure.verify_peer = false
-    trust.store_config = "cli:pki/other.pem"
+    trust.ca_file = "pki/other.pem"
     trust.root_snapshot = "different-root-snapshot"
     route.route_tag = "connect-to:b.test:8443"
     mode.requested_mode = tls_policy.mode_h2()
