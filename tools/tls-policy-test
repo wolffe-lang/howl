@@ -3,7 +3,7 @@
 
 No TLS peer or system curl is run here. The policy driver is not howl's CLI.
 """
-import argparse,copy,hashlib,json,os,pathlib,subprocess,tempfile,tomllib
+import argparse,copy,hashlib,json,os,pathlib,subprocess,sys,tempfile,tomllib
 root=pathlib.Path(__file__).resolve().parent.parent
 p=argparse.ArgumentParser();p.add_argument('--howl',default=str(root/'target/native/howl'));a=p.parse_args()
 failed=[]
@@ -59,6 +59,8 @@ mutation=copy.deepcopy(data);mutation['oracle']['pin_sha256']='0'*64
 try:valid(mutation);caught=False
 except (AssertionError,KeyError,TypeError,ValueError):caught=True
 check('tls-reference-guard-stale-oracle',caught)
+duration=subprocess.run([sys.executable,'-I','-B',str(root/'tests/tls/duration_test.py')],cwd=root)
+if duration.returncode:failed.append('tls-render-duration-field-only')
 if failed:raise SystemExit(1)
 source=root/'src/tls_policy_driver.lu'
 if not source.exists():
@@ -82,13 +84,16 @@ with tempfile.TemporaryDirectory(prefix='tls-policy-',dir=root/'target') as d:
    r=subprocess.run([str(exe),policy['driver_command']],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
    want=(policy['exit'],bytes.fromhex(policy['stdout_hex']),policy['stderr_template'].format(program=alias).encode())
    check(label,(r.returncode,r.stdout,r.stderr)==want,'tier=process invocation='+alias)
+  streams_ok=True
   for command,code,out,err in [
    ('ordinary-omit',0,b'http/1.1\n',b''),('selected-h2',0,b'h2\n',b''),
    ('cert-signature',60,b'',f'{alias}: (60) TLS certificate verification failed: bad_signature\n'.encode()),
    ('cv-signature',35,b'',f'{alias}: (35) TLS CertificateVerify failed: bad_signature\n'.encode()),
    ('legacy-signature',2,b'',b'unqualified TLS facts\n'),('legacy-closed',2,b'',b'unqualified TLS facts\n')]:
    r=subprocess.run([str(exe),command],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
-   check('tls-driver-'+command,(r.returncode,r.stdout,r.stderr)==(code,out,err),'invocation='+alias)
+   ok=(r.returncode,r.stdout,r.stderr)==(code,out,err);streams_ok=streams_ok and ok
+   check('tls-driver-'+command,ok,'invocation='+alias)
+  check('tls-render-invocation-and-streams',streams_ok,'tier=process invocation='+alias)
  # Actual CLI still refuses TLS options and HTTPS: no hollow feature activation.
  howl=pathlib.Path(a.howl).resolve();exe=work/'actual-howl';exe.symlink_to(howl)
  for flag in ('--http2','--http2-prior-knowledge','--no-alpn','--insecure','--cacert'):
