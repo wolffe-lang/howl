@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """Keep exact drip bytes away from the deadline under observed timer jitter."""
 import importlib.util,pathlib,unittest
+from fractions import Fraction
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('timeout_cases',ROOT/'tests/cases/timeout.py');cases=importlib.util.module_from_spec(spec);spec.loader.exec_module(cases)
 
 def sends(row,sleep_extra=0,producer_extra=0):
  """Project the row's payload-send times, with explicit worst observed waits."""
- at=0;out=[]
+ at=Fraction(0);out=[];sleep_extra=Fraction(str(sleep_extra));producer_extra=Fraction(str(producer_extra))
  for step in row['script']:
   ops=([('send',step['send'])] if 'send' in step else [])+step.get('ops',[])
   for op in ops:
    if op[0]=='send':
     data=op[1]
     if data and data==b'x'*len(data):at+=producer_extra;out.append((at,data))
-   elif op[0]=='sleep':at+=op[1]+sleep_extra
+   elif op[0]=='sleep':at+=Fraction(str(op[1]))+sleep_extra
    elif op[0]=='drip':
     for _ in range(op[3]):
-     at+=producer_extra;out.append((at,op[1]));at+=op[2]+sleep_extra
+     at+=producer_extra;out.append((at,op[1]));at+=Fraction(str(op[2]))+sleep_extra
    elif op[0]=='hold':return out
  return out
 
