@@ -17,7 +17,9 @@ fn used(d: tls_policy.Decision, protocol: str) -> bool {
 }
 
 fn refused(d: tls_policy.Decision) -> bool {
-    d.action == tls_policy.action_refuse() && d.code == 35 && d.protocol == "" &&
+    d.action == tls_policy.action_refuse() &&
+        d.code == 35 &&
+        d.protocol == "" &&
         d.message == "HTTP/2 over TLS requires negotiated h2"
 }
 
@@ -28,10 +30,20 @@ fn main() -> int {
     let h2 = tls_policy.offers(tls_policy.mode_h2(), true)
     let prior = tls_policy.offers(tls_policy.mode_prior(), true)
     failed += check(
-        a.known && a.names.len == 2 && a.names[0] == "h2" && a.names[1] == "http/1.1" &&
-            h1.known && h1.names.len == 1 && h1.names[0] == "http/1.1" &&
-            h2.known && h2.names.len == 2 && h2.names[0] == "h2" && h2.names[1] == "http/1.1" &&
-            prior.known && prior.names.len == 1 && prior.names[0] == "h2",
+        a.known &&
+            a.names.len == 2 &&
+            a.names[0] == "h2" &&
+            a.names[1] == "http/1.1" &&
+            h1.known &&
+            h1.names.len == 1 &&
+            h1.names[0] == "http/1.1" &&
+            h2.known &&
+            h2.names.len == 2 &&
+            h2.names[0] == "h2" &&
+            h2.names[1] == "http/1.1" &&
+            prior.known &&
+            prior.names.len == 1 &&
+            prior.names[0] == "h2",
         "tls-mode-offer-table",
     )
     var omitted = true
@@ -62,42 +74,70 @@ fn main() -> int {
         "tls-selected-protocol-dispatch",
     )
     failed += check(
-        tls_policy.decide(tls_policy.mode_h2(), true, false, "h2").action == tls_policy.action_wait(),
+        tls_policy.decide(tls_policy.mode_h2(), true, false, "h2").action ==
+            tls_policy.action_wait(),
         "tls-policy-before-completion",
     )
     failed += check(
-        tls_policy.decide(tls_policy.mode_h1(), true, true, "h2").action == tls_policy.action_unqualified() &&
-            tls_policy.decide(tls_policy.mode_prior(), true, true, "http/1.1").action == tls_policy.action_unqualified() &&
-            tls_policy.decide(tls_policy.mode_auto(), false, true, "h2").action == tls_policy.action_unqualified() &&
-            tls_policy.decide(tls_policy.mode_auto(), true, true, "h3").action == tls_policy.action_unqualified(),
+        tls_policy.decide(tls_policy.mode_h1(), true, true, "h2").action ==
+            tls_policy.action_unqualified() &&
+            tls_policy.decide(tls_policy.mode_prior(), true, true, "http/1.1").action ==
+                tls_policy.action_unqualified() &&
+            tls_policy.decide(tls_policy.mode_auto(), false, true, "h2").action ==
+                tls_policy.action_unqualified() &&
+            tls_policy.decide(tls_policy.mode_auto(), true, true, "h3").action ==
+                tls_policy.action_unqualified(),
         "tls-impossible-selection-not-library-success",
     )
-    let cert = tls_policy.render("howl", tls_policy.failure(tls_policy.kind_certificate(), "bad_signature"))
-    let cv = tls_policy.render("howl", tls_policy.failure(tls_policy.kind_certificate_verify(), "bad_signature"))
+    let cert = tls_policy.render(
+        "howl",
+        tls_policy.failure(tls_policy.kind_certificate(), "bad_signature"),
+    )
+    let cv = tls_policy.render(
+        "howl",
+        tls_policy.failure(tls_policy.kind_certificate_verify(), "bad_signature"),
+    )
     failed += check(
-        cert.qualified && cert.code == 60 &&
+        cert.qualified &&
+            cert.code == 60 &&
             cert.text == "howl: (60) TLS certificate verification failed: bad_signature\n" &&
-            cv.qualified && cv.code == 35 &&
+            cv.qualified &&
+            cv.code == 35 &&
             cv.text == "howl: (35) TLS CertificateVerify failed: bad_signature\n",
         "tls-render-certificate-vs-cv",
     )
-    let finished = tls_policy.render("curl", tls_policy.failure(tls_policy.kind_finished(), "decrypt_error"))
+    let finished = tls_policy.render(
+        "curl",
+        tls_policy.failure(tls_policy.kind_finished(), "decrypt_error"),
+    )
     failed += check(
-        finished.qualified && finished.code == 35 &&
+        finished.qualified &&
+            finished.code == 35 &&
             finished.text == "curl: (35) TLS Finished verification failed: decrypt_error\n",
         "tls-render-finished",
     )
-    let unoffered = tls_policy.render("howl", tls_policy.failure(tls_policy.kind_handshake(), "illegal_parameter"))
+    let unoffered = tls_policy.render(
+        "howl",
+        tls_policy.failure(tls_policy.kind_handshake(), "illegal_parameter"),
+    )
     failed += check(
-        unoffered.qualified && unoffered.code == 35 &&
+        unoffered.qualified &&
+            unoffered.code == 35 &&
             unoffered.text == "howl: (35) TLS handshake failed: illegal_parameter\n",
         "tls-unoffered-error-policy35",
     )
-    let recv = tls_policy.render("other-client", tls_policy.failure(tls_policy.kind_receive(), "unexpected_eof"))
+    let recv = tls_policy.render(
+        "other-client",
+        tls_policy.failure(tls_policy.kind_receive(), "unexpected_eof"),
+    )
     let send = tls_policy.render("other-client", tls_policy.failure(tls_policy.kind_send(), "io"))
     failed += check(
-        recv.qualified && recv.code == 56 && recv.text == "other-client: (56) TLS receive failed: unexpected_eof\n" &&
-            send.qualified && send.code == 55 && send.text == "other-client: (55) TLS send failed: io\n",
+        recv.qualified &&
+            recv.code == 56 &&
+            recv.text == "other-client: (56) TLS receive failed: unexpected_eof\n" &&
+            send.qualified &&
+            send.code == 55 &&
+            send.text == "other-client: (55) TLS send failed: io\n",
         "tls-render-io-and-invocation",
     )
     let auth = tls_policy.render(
@@ -105,14 +145,37 @@ fn main() -> int {
         tls_policy.alert_failure(tls_policy.kind_client_auth(), "peer_alert", 116, true, true),
     )
     failed += check(
-        auth.qualified && auth.code == 56 &&
-            auth.text == "howl: (56) TLS peer rejected client authentication: certificate_required\n",
+        auth.qualified &&
+            auth.code == 56 &&
+            auth.text ==
+                "howl: (56) TLS peer rejected client authentication: certificate_required\n",
         "tls-render-client-auth-context",
     )
     failed += check(
-        !tls_policy.render("howl", tls_policy.alert_failure(tls_policy.kind_client_auth(), "peer_alert", 116, false, true)).qualified &&
-            !tls_policy.render("howl", tls_policy.alert_failure(tls_policy.kind_client_auth(), "peer_alert", 116, true, false)).qualified &&
-            !tls_policy.render("howl", tls_policy.alert_failure(tls_policy.kind_client_auth(), "peer_alert", 40, true, true)).qualified,
+        !tls_policy.render(
+            "howl",
+            tls_policy.alert_failure(tls_policy.kind_client_auth(), "peer_alert", 116, false, true),
+        ).qualified &&
+            !tls_policy.render(
+                "howl",
+                tls_policy.alert_failure(
+                    tls_policy.kind_client_auth(),
+                    "peer_alert",
+                    116,
+                    true,
+                    false,
+                ),
+            ).qualified &&
+            !tls_policy.render(
+                "howl",
+                tls_policy.alert_failure(
+                    tls_policy.kind_client_auth(),
+                    "peer_alert",
+                    40,
+                    true,
+                    true,
+                ),
+            ).qualified,
         "tls-client-auth-needs-proof",
     )
     let unknown = tls_policy.render(
@@ -120,27 +183,43 @@ fn main() -> int {
         tls_policy.alert_failure(tls_policy.kind_receive(), "unknown_alert", 254, true, false),
     )
     failed += check(
-        unknown.qualified && unknown.code == 56 && unknown.text == "howl: (56) TLS receive failed: unknown_alert (254)\n",
+        unknown.qualified &&
+            unknown.code == 56 &&
+            unknown.text == "howl: (56) TLS receive failed: unknown_alert (254)\n",
         "tls-render-unknown-alert-number",
     )
     failed += check(
-        !tls_policy.render("howl", tls_policy.alert_failure(tls_policy.kind_receive(), "internal_error", 80, false, false)).qualified,
+        !tls_policy.render(
+            "howl",
+            tls_policy.alert_failure(tls_policy.kind_receive(), "internal_error", 80, false, false),
+        ).qualified,
         "tls-receive-alert-needs-protection",
     )
     let unresolved = tls_policy.render("howl", tls_policy.unresolved("bad_signature"))
     failed += check(
-        !unresolved.qualified && unresolved.code == -1 && unresolved.text == "" &&
+        !unresolved.qualified &&
+            unresolved.code == -1 &&
+            unresolved.text == "" &&
             !tls_policy.render("howl", tls_policy.unresolved("closed")).qualified,
         "tls-render-legacy-ambiguity",
     )
     failed += check(
         !tls_policy.render("howl", tls_policy.failure(99, "io")).qualified &&
-            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_handshake(), "unknown_reason")).qualified,
+            !tls_policy.render(
+                "howl",
+                tls_policy.failure(tls_policy.kind_handshake(), "unknown_reason"),
+            ).qualified,
         "tls-render-unknown-context",
     )
     failed += check(
-        !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_handshake(), "bad_signature\nsecret")).qualified &&
-            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_handshake(), "OpenSSL stack")).qualified &&
+        !tls_policy.render(
+            "howl",
+            tls_policy.failure(tls_policy.kind_handshake(), "bad_signature\nsecret"),
+        ).qualified &&
+            !tls_policy.render(
+                "howl",
+                tls_policy.failure(tls_policy.kind_handshake(), "OpenSSL stack"),
+            ).qualified &&
             !tls_policy.render("", tls_policy.failure(tls_policy.kind_handshake(), "io")).qualified,
         "tls-render-no-untrusted-sentence",
     )
