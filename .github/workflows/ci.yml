@@ -120,6 +120,7 @@ jobs:
           mkdir -p target/home target/tmp
           export HOME="$PWD/target/home" TMPDIR="$PWD/target/tmp"
           python3 -I tests/drip_probe_test.py
+          python3 -I tests/drip_schedule_test.py
           python3 -I tests/drip_probe.py --bin target/native/howl --out target/drip-probe.json
       - name: Keep macOS replay evidence
         if: always()
