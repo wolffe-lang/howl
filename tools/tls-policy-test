@@ -22,6 +22,7 @@ def valid(data):
  assert data['schema']==1 and len(data['pairs'])==3
  assert {r['name'] for r in data['pairs']}==set(profiles)
  pin=tomllib.loads((root/'howl-oracle.toml').read_text())['oracle']
+ assert data['oracle']['pin_sha256']==hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest()
  assert data['oracle']['binary_sha256']==pin['binary_sha256'] and data['oracle']['version']==pin['version']=='8.23.0'
  assert data['oracle']['tls_runtime']=='OpenSSL/3.0.13' and data['oracle']['http2_runtime']=='nghttp2/1.59.0'
  for row in data['pairs']:
