@@ -22,11 +22,20 @@ reply's Content-Disposition), `--output-dir` and `--create-dirs`, several URLs w
 order, `--remote-name-all`, `--no-remote-name` and `--fail-early`, `-K`/`--config` files and the default
 `.curlrc`, option groups with `--next`/`-:`, `--url`, the `--no-` form of boolean options, URL and `-T` globbing
 (`{a,b}`, `[1-3]`, `#N` in `-o`, `-g`), uploads with `-T` (a
-file, or stdin sent chunked) and `--expect100-timeout`, and an initial scalar
+file, or stdin sent chunked) and `--expect100-timeout`, `--connect-timeout`,
+`-m`/`--max-time`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
 slashes as the pinned reference does. A connection a reply leaves open carries
 the next request to the same host and port, as the reference's does.
+
+`--connect-timeout` bounds a dial; `-m`/`--max-time` gives an attempt one I/O
+deadline across redirects, restarted for each retry. Each new dial takes the
+smaller configured limit from its own start, matching the measured redirect
+case. Zero disables a limit. Duration options share a leading-digit decimal
+prefix grammar, including accepted trailing dots; see the documented
+differences below. Name lookup is not inside the bounded dial, and separate
+DNS-error reporting and retry rows remain unfinished.
 
 ```sh
 tools/fetch-toolchain
@@ -60,8 +69,11 @@ integrity check. See [the explicit not-yet list](tests/not-yet.txt).
 
 The fixture listens only on loopback. Every ordinary row compares stdout,
 stderr, exit status, output filenames/bytes and complete HTTP/1 request bytes.
-Only the documented default User-Agent field is substituted. Separate policy
-rows hold intentional diagnostic differences without a blanket normalizer.
+Only the documented default User-Agent field is substituted. Explicit timeout
+rows also check just the numeric diagnostic durations against a stated band;
+all their other bytes stay exact, and actual stderr is retained in a duration
+log. Separate policy rows hold intentional diagnostic differences without a
+blanket normalizer.
 
 ```sh
 tools/check-test
