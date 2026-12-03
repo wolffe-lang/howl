@@ -41,6 +41,10 @@ pub struct Options {
     uploads: List[str],
     /// How long a request with Expect: 100-continue waits for a reply.
     expect_ms: int,
+    /// --connect-timeout: each dial's budget; 0 means no limit.
+    connect_ms: int,
+    /// -m/--max-time: one budget per attempt, redirects included; 0 means none.
+    max_ms: int,
     /// -L: follow a 3xx response's Location.
     location: bool,
     /// --max-redirs: how many redirects -L follows; -1 is no limit.
@@ -168,6 +172,8 @@ fn fresh() -> Options {
         get: false,
         uploads: List[str](),
         expect_ms: 1000,
+        connect_ms: 0,
+        max_ms: 0,
         location: false,
         max_redirs: 50,
         post301: false,
@@ -249,8 +255,8 @@ pub fn groups(args: List[str]) -> List[Options] {
                 o.problem = "not yet implemented: {arg}"
                 return close(take o, take done)
             }
-            // An option with a short letter is named by it in diagnostics.
-            let spell = if t[n].short == "" then copy arg else "-{t[n].short}"
+            // The duration diagnostic keeps --max-time as it was spelled.
+            let spell = if t[n].short == "" || t[n].key == "max-time" then copy arg else "-{t[n].short}"
             var value = ""
             if t[n].value {
                 if i >= args.len {
@@ -571,7 +577,7 @@ fn config_line(
         if a.loose { loose(place, long, o) }
         value = copy a.text
     }
-    let spell = if t[n].short == "" then "--{long}" else "-{t[n].short}"
+    let spell = if t[n].short == "" || t[n].key == "max-time" then "--{long}" else "-{t[n].short}"
     act(t, t[n].key, spell, value, mut o, mut done)
 }
 
@@ -660,6 +666,8 @@ pub fn table() -> List[Spec] {
         spec("data-urlencode", "data", "", true),
         spec("upload-file", "upload-file", "T", true),
         spec("expect100-timeout", "expect100-timeout", "", true),
+        spec("connect-timeout", "connect-timeout", "", true),
+        spec("max-time", "max-time", "m", true),
         spec("output", "output", "o", true),
         spec("remote-name", "remote-name", "O", false),
         spec("no-remote-name", "no-remote-name", "", false),
@@ -775,24 +783,28 @@ fn apply_value(mut o: Options, key: str, spell: str, value: str) {
             o.problem = "option {spell}: expected a {kind} numerical parameter"
             o.hint = true
         }
-    } else if key == "retry-delay" || key == "retry-max-time" {
+    } else if key == "retry-delay" || key == "retry-max-time" || key == "expect100-timeout" || key == "connect-timeout" || key == "max-time" {
         let ms = duration(value)
         if ms < 0 {
             o.problem = "option {spell}: expected a proper numerical parameter"
             o.hint = true
             return
         }
-        if key == "retry-delay" { o.retry_delay_ms = ms } else { o.retry_max_ms = ms }
+        if key == "retry-delay" {
+            o.retry_delay_ms = ms
+        } else if key == "retry-max-time" {
+            o.retry_max_ms = ms
+        } else if key == "expect100-timeout" {
+            o.expect_ms = if ms == 0 then 1000 else ms
+        } else if key == "connect-timeout" {
+            o.connect_ms = ms
+        } else {
+            o.max_ms = ms
+        }
     } else if key == "max-redirs" {
         // -1 is no limit; any other negative number is refused.
         o.max_redirs = integer(value)
         if o.max_redirs < -1 {
-            o.problem = "option {spell}: expected a proper numerical parameter"
-            o.hint = true
-        }
-    } else if key == "expect100-timeout" {
-        o.expect_ms = milliseconds(value)
-        if o.expect_ms < 0 {
             o.problem = "option {spell}: expected a proper numerical parameter"
             o.hint = true
         }
@@ -890,34 +902,28 @@ fn upload(value: str, mut o: Options) {
     }
 }
 
-/// A --expect100-timeout value, decimal seconds with an optional fraction, in
-/// milliseconds; 0 means the one-second default and -1 a value that is not a
-/// number. Whole seconds saturate rather than overflow.
-fn milliseconds(value: str) -> int {
-    let ms = duration(value)
-    if ms == 0 then 1000 else ms
-}
-
-/// Decimal seconds with an optional fraction, in milliseconds; -1 when the
-/// value is not a number. Whole seconds saturate rather than overflow.
+/// One duration grammar: leading digits, then an optional dot and digits,
+/// with the rest ignored. Milliseconds truncate, never round. A dot with no
+/// following digit is accepted too (a published difference from curl).
+/// -1 for no leading digit or whole seconds past the measured oracle bound.
 fn duration(value: str) -> int {
-    var whole = 0, part = 0, scale = 100, digits = 0, dot = false
-    for b in value.bytes() {
-        let c = b as int
-        if c == 46 && !dot {
-            dot = true
-            continue
-        }
-        if c < 48 || c > 57 { return -1 }
-        digits += 1
-        if dot {
-            part += (c - 48) * scale
+    let bytes = value.bytes()
+    if bytes.len == 0 || bytes[0] < 48 as byte || bytes[0] > 57 as byte { return -1 }
+    var at = 0, whole = 0, part = 0, scale = 100
+    while at < bytes.len && bytes[at] >= 48 as byte && bytes[at] <= 57 as byte {
+        let digit = bytes[at] as int - 48
+        if whole > (9223372036854774 - digit) / 10 { return -1 }
+        whole = whole * 10 + digit
+        at += 1
+    }
+    if at < bytes.len && bytes[at] == 46 as byte {
+        at += 1
+        while at < bytes.len && bytes[at] >= 48 as byte && bytes[at] <= 57 as byte {
+            part += (bytes[at] as int - 48) * scale
             scale = scale / 10
-        } else if whole < 1000000000 {
-            whole = whole * 10 + (c - 48)
+            at += 1
         }
     }
-    if digits == 0 { return -1 }
     whole * 1000 + part
 }
 
