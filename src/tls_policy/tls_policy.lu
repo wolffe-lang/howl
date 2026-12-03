@@ -17,7 +17,7 @@ pub struct Decision {
     message: str,
 }
 
-/// Howl-owned qualified-category facts, not a replacement std FailureInfo.
+/// Howl-owned qualified-category facts, not a std protocol record.
 /// alert=-1 is absent; protected describes only a peer alert. empty_auth means
 /// a no-credentials client response actually completed, not just requested.
 pub struct FailureView {
