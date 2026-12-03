@@ -19,6 +19,12 @@
 - `src/retry/`: the retry schedule as one pure function (attempt, delay,
   Retry-After, elapsed time, budget), the Retry-After reader and the notice
   wording; no clock or sleep, so every measured schedule is a unit test.
+- `src/tls_policy/`: pure TLS offer/dispatch and diagnostic data, not linked
+  into the current CLI. Categories are howl-owned facts, not std stage IDs.
+  Unknown/legacy-ambiguous facts stay unqualified, not guessed35/60/56 errors;
+  ordinary omission selects HTTP/1.1, while TLS prior knowledge requires h2.
+  No TLS parser, verifier, clock or transport. `src/tls_policy_driver.lu` is a
+  test-only process seam with explicit injected facts, never a second client.
 - `src/http1/`: request field ordering, status/header parsing, informational
   responses, content-length/chunked/EOF body framing and typed failures.
   `Result` carries counters, never a body. Each network body read and output
@@ -55,6 +61,11 @@
   macOS; `tools/capture-check` holds them equal to a fresh Linux capture.
 - `tools/policy-test`, `tools/parser-test`: separate exact oracle/policy outputs
   for published differences; they do not weaken ordinary byte comparisons.
+- `tools/tls-policy-test`, `tests/tls/`: immutable projections of three oracle
+  successes, independent argv/data integrity guards and separate pure-process
+  refusal pairs. Exercises invocation names/streams and unchanged real CLI
+  refusals. It performs no live TLS or independent HPACK decode; projections
+  are not re-labelled fresh captures. The `tls-policy` leaf runs on both hosts.
 - `tools/fixture-test`: named checks of the scripted server, the row plan and
   stale-capture rejection, driven by a raw-socket client without curl or howl.
 - `tools/check-test`: checked, native and interpreter unit execution. A checked
