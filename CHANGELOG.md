@@ -2,6 +2,10 @@
 
 ## Unreleased — 2026-11-30
 
+- Pin wolf 0.2.43 and its bundled standard library, with bounded connects
+  and deadline helpers available for the timeout work. Keep the release's
+  paired lupin 0.1.63 and test the bundled deadline surface in every unit tier.
+
 - Add cleartext HTTP/1.1 GET/HEAD with bounded streaming, ordered request
   fields, raw header output and measured remote filenames.
 - Match the oracle on malformed framing: bare-LF line endings, opaque reason
