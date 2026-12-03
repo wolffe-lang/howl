@@ -1,0 +1,19 @@
+//! member: false
+
+use std.time
+
+fn main() -> () ! {invalid} {
+    let end = time.deadline_after(time.millis(60000))?
+    let left = time.as_millis(time.remaining(end))
+    assert(left >= 0 && left <= 60000)
+    assert(time.as_millis(time.remaining(time.Instant { ms: -1 })) == 0)
+    assert(time.is_expired(time.Instant { ms: -1 }))
+    var rejected = false
+    let none = time.deadline_after(time.millis(0)) else |_| {
+        rejected = true
+        time.Instant { ms: -1 }
+    }
+    assert(rejected)
+    assert(none.ms == -1)
+    print("PASS std-deadline")
+}
