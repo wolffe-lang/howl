@@ -7,7 +7,10 @@
 - `src/options/`: one table of every option howl accepts (its long name, short letter and whether it takes a
   value) with one handler per option, explicit not-yet refusals for the rest, and the command line as option groups.
   `Options` separates HEAD, header inclusion, fail policy, sink naming and the
-  ordered custom field list. Later CLI expansion must preserve those distinctions.
+  ordered custom field list. All five duration options use one bounded
+  decimal-prefix parser, covered by `src/options_test.lu`; the published dot
+  policy and literal short/long diagnostic spellings have their own rows.
+  Later CLI expansion must preserve those distinctions.
 - `src/glob/`: URL and `-T` glob patterns parsed into literal pieces and sets, with curl's errors and positions,
   and expanded one member at a time, never as a whole list.
 - `src/url/`: cleartext endpoint parsing, RFC dot-segment removal and measured
@@ -23,7 +26,11 @@
   a payload-carrying error is constructed after leaving it. Connections go
   through std.net's `Socket`; one a reply leaves open waits in a pool, keyed
   by the URL's host spelling and port, for the next request in the whole
-  command line, and the pool is closed at exit. Each field line is held until
+  command line, and the pool is closed at exit. A borrowed `Wire` facade
+  carries the attempt's end from `std.time` and re-arms `std.net` before every
+  read and write; it never closes the socket itself. A new dial uses
+  `std.net.connect_within` when bounded, and a later unbounded transfer clears
+  any old socket budget. Each field line is held until
   the next one shows whether it is a fold, so a continuation joins the line
   before it; status, field and trailer lines and the header block have the
   reference's measured limits.
@@ -36,7 +43,10 @@
   and a request that later arrives on that connection is a named fixture error.
   Body fixtures are small; the independent memory generator never stores 4 GiB.
   Each row runs under umask 022, or the row's own `umask`, since its captured
-  files carry their modes.
+  files carry their modes. A filled listener on :18783 holds a dial; scripted
+  drips and steps that never read a body exercise absolute read/write bounds.
+  Only a row's explicitly named duration digits are band-checked and replaced
+  in its capture, with the raw stderr kept in `target/timeout-durations.jsonl`.
 - `tests/cases/`: one file per case family, each with its `cases()`. Row names
   stay distinct under case folding, and a row's scratch directory and diff file
   carry a digest of its exact name, so macOS's case-blind file system keeps them apart.
@@ -72,8 +82,8 @@ Body reads are capped at 65,536 bytes. The body is passed to the sink inside the
 same short region and is not retained in a response object. Header and chunk
 lines have finite metadata bounds. The `framing-*` rows hold the measured
 acceptance rules for line endings, Content-Length values and lists, chunk-size
-digits and extensions, chunk terminators and early EOF; the exact limits for
-very long lines are still unmeasured (see `tests/not-yet.txt`). Generated large-body
+digits and extensions, chunk terminators and early EOF; the `fields` family
+holds the measured status, field, trailer and block limits. Generated large-body
 rows use a fixed 65,536-byte fixture block and retain only counts/RSS/results.
 
 ## Extension boundaries
