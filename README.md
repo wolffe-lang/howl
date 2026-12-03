@@ -56,6 +56,13 @@ Multipart belongs to a later identity/state milestone and parallel transfers to
 a later breadth milestone. Resume, when available, is by offset and is not an
 integrity check. See [the explicit not-yet list](tests/not-yet.txt).
 
+An internal, pure TLS policy module now tests protocol-offer/dispatch decisions
+and diagnostics from explicitly qualified failure facts. It is not connected
+to the CLI and does not make HTTPS, HTTP/2 or TLS flags available. Its process
+rows keep three successful oracle byte projections beside deliberate refusal
+expectations; these are not live howl TLS interoperability or zero-wire-byte
+measurements. See [the test scope](tests/tls/README.txt).
+
 ## Tests and reproducible builds
 
 The fixture listens only on loopback. Every ordinary row compares stdout,
@@ -66,6 +73,7 @@ rows hold intentional diagnostic differences without a blanket normalizer.
 ```sh
 tools/check-test
 tools/build
+tools/tls-policy-test
 tools/oracle --only chunks-01
 tools/oracle
 tools/writeout-test
