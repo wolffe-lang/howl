@@ -46,6 +46,17 @@ fn main() -> int {
             prior.names[0] == "h2",
         "tls-mode-offer-table",
     )
+    failed += check(
+        tls_policy.select_mode([]) == tls_policy.mode_auto() &&
+            tls_policy.select_mode([tls_policy.mode_h1(), tls_policy.mode_h2()]) == tls_policy.mode_h2() &&
+            tls_policy.select_mode([tls_policy.mode_h2(), tls_policy.mode_h1()]) == tls_policy.mode_h1() &&
+            tls_policy.select_mode([tls_policy.mode_h1(), tls_policy.mode_prior()]) == tls_policy.mode_prior() &&
+            tls_policy.select_mode([tls_policy.mode_prior(), tls_policy.mode_h1()]) == tls_policy.mode_h1() &&
+            tls_policy.select_mode([tls_policy.mode_h2(), tls_policy.mode_h2()]) == tls_policy.mode_h2() &&
+            tls_policy.select_mode([99, tls_policy.mode_h1()]) == -1 &&
+            tls_policy.select_mode([tls_policy.mode_h1(), -1]) == -1,
+        "tls-mode-last-option",
+    )
     var omitted = true
     for mode in 0..4 {
         let o = tls_policy.offers(mode, false)
@@ -73,11 +84,15 @@ fn main() -> int {
             used(tls_policy.decide(tls_policy.mode_prior(), true, true, "h2"), "h2"),
         "tls-selected-protocol-dispatch",
     )
-    failed += check(
-        tls_policy.decide(tls_policy.mode_h2(), true, false, "h2").action ==
-            tls_policy.action_wait(),
-        "tls-policy-before-completion",
-    )
+    var pending_safe = true
+    for mode in 0..4 {
+        for selected in ["", "h2", "http/1.1", "h3"] {
+            let pending = tls_policy.decide(mode, true, false, selected)
+            pending_safe = pending_safe && pending.action == tls_policy.action_wait() &&
+                pending.protocol == "" && pending.code == -1 && pending.message == ""
+        }
+    }
+    failed += check(pending_safe, "tls-policy-before-application-write")
     failed += check(
         tls_policy.decide(tls_policy.mode_h1(), true, true, "h2").action ==
             tls_policy.action_unqualified() &&
@@ -139,6 +154,17 @@ fn main() -> int {
             send.code == 55 &&
             send.text == "other-client: (55) TLS send failed: io\n",
         "tls-render-io-and-invocation",
+    )
+    failed += check(
+        !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_certificate(), "io")).qualified &&
+            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_certificate_verify(), "expired")).qualified &&
+            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_finished(), "bad_signature")).qualified &&
+            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_receive(), "closed")).qualified &&
+            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_receive(), "timeout")).qualified &&
+            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_send(), "future_reason")).qualified &&
+            !tls_policy.render("howl", tls_policy.failure(tls_policy.kind_handshake(), "bad_signature")).qualified &&
+            !tls_policy.render("howl", tls_policy.alert_failure(tls_policy.kind_receive(), "unknown_alert", 256, true, false)).qualified,
+        "tls-render-stage-reason-matrix",
     )
     let auth = tls_policy.render(
         "howl",
