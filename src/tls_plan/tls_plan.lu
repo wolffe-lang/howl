@@ -1,0 +1,281 @@
+// Howl-owned pure plans. No std TLS record, socket, X.509 parser or verifier.
+
+/// URL identity is separate from request presentation and the chosen dial route.
+/// An unknown plan authorizes nothing. IP bytes are owned, never DNS SAN text.
+pub struct PeerPlan {
+    known: bool,
+    kind: int,
+    url_host: str,
+    reference_host: str,
+    reference_address: List[byte],
+    server_name: str,
+    host_field: str,
+    dial_host: str,
+    dial_port: int,
+}
+
+/// Chosen root-source metadata, not loaded/trusted anchors or a directory scan.
+/// known=false preserves unresolved source combinations without guessing trust.
+pub struct RootIntent {
+    known: bool,
+    ca_file: str,
+    file_origin: str,
+    ca_dirs: List[str],
+    dir_origin: str,
+    needs_index: bool,
+}
+
+/// A local-file action only; local_code0 is NOT successful TLS verification.
+pub struct FileAction { known: bool, local_code: int, decode_pem: bool }
+
+/// An owned policy/cache candidate, never an active std session or connection.
+/// Source provenance is retained even when a measured transition is equivalent.
+pub struct CacheIntent {
+    known: bool,
+    origin_scheme: str,
+    origin_host: str,
+    origin_port: int,
+    route_tag: str,
+    requested_mode: int,
+    selected_protocol: str,
+    verify_peer: bool,
+    ca_file: str,
+    file_origin: str,
+    ca_dirs: List[str],
+    dir_origin: str,
+    root_snapshot: str,
+}
+
+/// A DNS reference plan, not an imported std identity discriminant.
+pub fn peer_dns() -> int { 1 }
+
+/// An IP reference plan; only the binary address belongs to identity matching.
+pub fn peer_ip() -> int { 2 }
+
+fn unknown_peer() -> PeerPlan {
+    PeerPlan {
+        known: false, kind: 0, url_host: "", reference_host: "",
+        reference_address: [], server_name: "", host_field: "",
+        dial_host: "", dial_port: 0,
+    }
+}
+
+fn ascii_text(s: str) -> bool {
+    if s == "" { return false }
+    for b in s.bytes() { if b as int < 33 || b as int > 126 { return false } }
+    true
+}
+
+fn dns_name(s: str) -> str {
+    if s.len == 0 || s.len > 254 || !ascii_text(s) { return "" }
+    var name = s.lower()
+    if name.ends_with(".") { name = copy name[0..name.len - 1] }
+    if name == "" || name.len > 253 { return "" }
+    var label = 0, numeric = true
+    let b = name.bytes()
+    for i in 0..b.len {
+        let c = b[i] as int
+        if c == 46 {
+            if label == 0 || b[i - 1] == 45 as byte { return "" }
+            label = 0
+        } else {
+            if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 45) { return "" }
+            if label == 0 && c == 45 { return "" }
+            if c < 48 || c > 57 { numeric = false }
+            label += 1
+            if label > 63 { return "" }
+        }
+    }
+    if label == 0 || b[b.len - 1] == 45 as byte || numeric { return "" }
+    name
+}
+
+/// Normalize only an already classified ASCII DNS URL host. No IDNA/resolution.
+/// Ambiguous numeric spellings, controls, wildcards and invalid labels stay unknown.
+pub fn dns_peer(host: str, header: str, dial: str, port: int) -> PeerPlan {
+    let name = dns_name(host)
+    if name == "" || dial == "" || port < 1 || port > 65535 { return unknown_peer() }
+    PeerPlan {
+        known: true, kind: peer_dns(), url_host: copy host,
+        reference_host: copy name, reference_address: [], server_name: copy name,
+        host_field: copy header, dial_host: copy dial, dial_port: port,
+    }
+}
+
+/// Snapshot explicit IPv4/IPv6 octets; never infer identity from Host or routing.
+/// This chooses IP-SAN input; it does not match or validate a certificate.
+pub fn ip_peer(address: List[byte], header: str, dial: str, port: int) -> PeerPlan {
+    if address.len != 4 && address.len != 16 || dial == "" || port < 1 || port > 65535 {
+        return unknown_peer()
+    }
+    PeerPlan {
+        known: true, kind: peer_ip(), url_host: "", reference_host: "",
+        reference_address: copy address, server_name: "", host_field: copy header,
+        dial_host: copy dial, dial_port: port,
+    }
+}
+
+/// Strict by default; only explicit, already parsed policy requests can change it.
+pub fn verify_policy(requests: List[bool]) -> bool {
+    var verify = true
+    for request in requests { verify = request }
+    verify
+}
+
+fn last(values: List[str], fallback: str) -> str {
+    if values.len == 0 then copy fallback else copy values[values.len - 1]
+}
+
+fn directories(raw: str) -> List[str] {
+    var out = List[str]()
+    if raw == "" { return out }
+    var start = 0
+    for i in 0..raw.len {
+        if raw[i..i + 1] == ":" {
+            (mut out).push(copy raw[start..i])
+            start = i + 1
+        }
+    }
+    (mut out).push(copy raw[start..])
+    out
+}
+
+/// Last CLI path wins; nonempty bundle env precedes SSL_CERT_FILE. CLI capath
+/// precedes SSL_CERT_DIR. Colon spelling is retained, not canonicalized/scanned.
+/// A supplied env-directory combined with explicit/env CAfile is unresolved;
+/// the observed failures do not identify a general suppression/union rule.
+pub fn root_intent(
+    files: List[str], dirs: List[str], bundle: str, env_file: str, env_dir: str,
+    default_file: str, default_dir: str,
+) -> RootIntent {
+    var file = copy default_file, file_origin = "default"
+    if files.len > 0 { file = last(files, ""); file_origin = "cli" }
+    else if bundle != "" { file = copy bundle; file_origin = "curl-ca-bundle" }
+    else if env_file != "" { file = copy env_file; file_origin = "ssl-cert-file" }
+    var dir = copy default_dir, dir_origin = "default"
+    if dirs.len > 0 { dir = last(dirs, ""); dir_origin = "cli" }
+    else if env_dir != "" { dir = copy env_dir; dir_origin = "ssl-cert-dir" }
+    let paths = directories(dir)
+    var known = !file.contains("\0") && !dir.contains("\0")
+    if dirs.len > 0 && dir == "" { known = false }
+    for path in paths { if path == "" { known = false } }
+    if dir_origin == "ssl-cert-dir" && (file_origin != "default" || paths.len > 1) {
+        known = false
+    }
+    RootIntent {
+        known: known, ca_file: file, file_origin: file_origin, ca_dirs: paths,
+        dir_origin: dir_origin, needs_index: dir != "",
+    }
+}
+
+/// The bundle has not been decoded; strict planning must request that work.
+pub fn pem_unread() -> int { 0 }
+
+/// Caller-established successful public PEM loading, not certificate trust.
+pub fn pem_valid() -> int { 1 }
+
+/// Caller-established malformed/empty/unsupported bundle loading result.
+pub fn pem_invalid() -> int { 2 }
+
+/// Consume existence and explicit unread/loaded facts, never file contents.
+/// Missing explicit CLI path is2 even insecure. Strict unread requests decoding;
+/// it is not prematurely called malformed. local_code0 is only a local plan.
+pub fn file_action(r: RootIntent, verify: bool, exists: bool, pem_state: int) -> FileAction {
+    if pem_state < 0 || pem_state > 2 {
+        return FileAction { known: false, local_code: -1, decode_pem: false }
+    }
+    if r.file_origin == "cli" && (!exists || r.ca_file == "") {
+        return FileAction { known: true, local_code: 2, decode_pem: false }
+    }
+    if !r.known || !exists {
+        return FileAction { known: false, local_code: -1, decode_pem: false }
+    }
+    if !verify { return FileAction { known: true, local_code: 0, decode_pem: false } }
+    if pem_state == pem_unread() {
+        return FileAction { known: true, local_code: 0, decode_pem: true }
+    }
+    if pem_state == pem_invalid() {
+        if r.file_origin == "cli" {
+            return FileAction { known: true, local_code: 77, decode_pem: false }
+        }
+        return FileAction { known: false, local_code: -1, decode_pem: false }
+    }
+    FileAction { known: true, local_code: 0, decode_pem: false }
+}
+
+/// Syntactic candidate only: eight lowercase hex digits, dot, canonical int64
+/// collision suffix. No hash equality, filesystem lookup or trust is implied.
+pub fn index_name(name: str) -> bool {
+    if name.len < 10 || name.len > 28 || name[8..9] != "." { return false }
+    let b = name.bytes()
+    for i in 0..8 {
+        let c = b[i] as int
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
+    }
+    if name.len > 10 && b[9] == 48 as byte { return false }
+    var n = 0
+    for i in 9..b.len {
+        let d = b[i] as int - 48
+        if d < 0 || d > 9 || n > (9223372036854775807 - d) / 10 { return false }
+        n = n * 10 + d
+    }
+    true
+}
+
+/// Different requested policy/configuration cannot reuse this candidate.
+pub fn cache_different() -> int { 0 }
+
+/// Known equivalent candidate under the stated, measured comparison profile.
+pub fn cache_same() -> int { 1 }
+
+/// Missing facts or an unmeasured source transition; no reuse authorization.
+pub fn cache_unqualified() -> int { -1 }
+
+/// Snapshot policy/origin/route and selected protocol after qualified dispatch.
+/// roots are metadata only; root_snapshot is an opaque caller-established
+/// immutable snapshot identity, not a certificate hash computed here.
+pub fn cache_intent(
+    scheme: str, host: str, port: int, route: str, mode: int, selected: str,
+    verify: bool, roots: RootIntent, root_snapshot: str,
+) -> CacheIntent {
+    let known = roots.known && (scheme == "https" || scheme == "http") &&
+        ascii_text(host) && port > 0 && port < 65536 && route != "" &&
+        mode >= 0 && mode <= 3 && (selected == "h2" || selected == "http/1.1") &&
+        root_snapshot != "" && !(roots.file_origin == "cli" && roots.ca_file == "")
+    CacheIntent {
+        known: known, origin_scheme: copy scheme, origin_host: copy host,
+        origin_port: port, route_tag: copy route, requested_mode: mode,
+        selected_protocol: copy selected, verify_peer: verify,
+        ca_file: copy roots.ca_file, file_origin: copy roots.file_origin,
+        ca_dirs: copy roots.ca_dirs, dir_origin: copy roots.dir_origin,
+        root_snapshot: copy root_snapshot,
+    }
+}
+
+fn same_directories(a: List[str], b: List[str]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0..a.len { if a[i] != b[i] { return false } }
+    true
+}
+
+/// Compare an existing candidate with the next plan. ASCII host case folds,
+/// final dots and store path spelling do not. Only the observed CLI-to-bundle
+/// same-file transition bridges provenance; reverse/other transitions remain
+/// unqualified. Never equate by SNI, resolved address or root DER alone.
+pub fn cache_relation(a: CacheIntent, b: CacheIntent) -> int {
+    if !a.known || !b.known { return cache_unqualified() }
+    let same = a.origin_scheme == b.origin_scheme &&
+        a.origin_host.lower() == b.origin_host.lower() && a.origin_port == b.origin_port &&
+        a.route_tag == b.route_tag && a.requested_mode == b.requested_mode &&
+        a.selected_protocol == b.selected_protocol &&
+        a.verify_peer == b.verify_peer &&
+        a.ca_file == b.ca_file && same_directories(a.ca_dirs, b.ca_dirs) &&
+        a.root_snapshot == b.root_snapshot
+    if !same { return cache_different() }
+    if a.file_origin == b.file_origin && a.dir_origin == b.dir_origin { return cache_same() }
+    if a.ca_dirs.len == 0 && a.dir_origin == b.dir_origin &&
+        a.file_origin == "cli" && b.file_origin == "curl-ca-bundle" {
+        return cache_same()
+    }
+    cache_unqualified()
+}
