@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased — 2026-11-30
+## Unreleased — 2026-12-03
+
+- Add a pure internal TLS policy/diagnostic seam with native, checked and
+  interpreter rows, process-level byte checks and three preserved oracle
+  success/refusal pairs. Keep ambiguous legacy facts unqualified. This does
+  not enable HTTPS, HTTP/2 or TLS options in the CLI.
 
 - Add `--connect-timeout` and `-m`/`--max-time`, with bounded dials and one
   standard-library deadline across each attempt's redirects, reads and writes;
