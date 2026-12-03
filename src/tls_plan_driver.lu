@@ -9,8 +9,17 @@ fn roots() -> tls_plan.RootIntent {
 }
 
 fn key() -> tls_plan.CacheIntent {
-    tls_plan.cache_intent("https", "a.test", 443, "direct", tls_policy.mode_h1(),
-        "http/1.1", true, roots(), "root-snapshot")
+    tls_plan.cache_intent(
+        "https",
+        "a.test",
+        443,
+        "direct",
+        tls_policy.mode_h1(),
+        "http/1.1",
+        true,
+        roots(),
+        "root-snapshot",
+    )
 }
 
 fn main() -> int {
@@ -20,16 +29,27 @@ fn main() -> int {
     if command == "identity" {
         let p = tls_plan.dns_peer("A.TEST.", "b.test:443", "127.0.0.1", 8443)
         if !p.known { return 2 }
-        print("reference={p.reference_host};sni={p.server_name};host={p.host_field};dial={p.dial_host}:{p.dial_port}")
+        print(
+            "reference={p.reference_host};sni={p.server_name};host={p.host_field};dial={p.dial_host}:{p.dial_port}",
+        )
         return 0
     }
     if command == "ip" {
-        let p = tls_plan.ip_peer([127 as byte, 0 as byte, 0 as byte, 1 as byte], "elsewhere", "route.test", 443)
+        let p = tls_plan.ip_peer(
+            [127 as byte, 0 as byte, 0 as byte, 1 as byte],
+            "elsewhere",
+            "route.test",
+            443,
+        )
         if !p.known { return 2 }
-        print("sni={p.server_name};address-bytes={p.reference_address.len};host={p.host_field};dial={p.dial_host}")
+        print(
+            "sni={p.server_name};address-bytes={p.reference_address.len};host={p.host_field};dial={p.dial_host}",
+        )
         return 0
     }
-    if command == "missing-insecure" || command == "garbage-insecure" || command == "garbage-strict" {
+    if command == "missing-insecure" ||
+        command == "garbage-insecure" ||
+        command == "garbage-strict" {
         let exists = command != "missing-insecure"
         let verify = command == "garbage-strict"
         let p = tls_plan.file_action(roots(), verify, exists, tls_plan.pem_invalid())
@@ -41,18 +61,31 @@ fn main() -> int {
         return p.local_code
     }
     var a = key(), b = key()
-    if command == "cache-case" { b.origin_host = "A.TEST" }
-    else if command == "cache-dot" { b.origin_host = "a.test." }
-    else if command == "cache-file-copy" { b.ca_file = "pki/copy.pem" }
-    else if command == "cache-cli-bundle" { b.file_origin = "curl-ca-bundle" }
-    else if command == "cache-bundle-cli" { a.file_origin = "curl-ca-bundle" }
-    else if command == "cache-cli-ssl" { b.file_origin = "ssl-cert-file" }
-    else if command == "cache-verify-partition" { b.verify_peer = false }
-    else if command != "cache-same" { return 64 }
+    if command == "cache-case" {
+        b.origin_host = "A.TEST"
+    } else if command == "cache-dot" {
+        b.origin_host = "a.test."
+    } else if command == "cache-file-copy" {
+        b.ca_file = "pki/copy.pem"
+    } else if command == "cache-cli-bundle" {
+        b.file_origin = "curl-ca-bundle"
+    } else if command == "cache-bundle-cli" {
+        a.file_origin = "curl-ca-bundle"
+    } else if command == "cache-cli-ssl" {
+        b.file_origin = "ssl-cert-file"
+    } else if command == "cache-verify-partition" {
+        b.verify_peer = false
+    } else if command != "cache-same" {
+        return 64
+    }
     let relation = tls_plan.cache_relation(a, b)
-    let text = if relation == tls_plan.cache_same() { "same" }
-        else if relation == tls_plan.cache_different() { "different" }
-        else { "unqualified" }
+    let text = if relation == tls_plan.cache_same() {
+        "same"
+    } else if relation == tls_plan.cache_different() {
+        "different"
+    } else {
+        "unqualified"
+    }
     print("{text}")
     0
 }

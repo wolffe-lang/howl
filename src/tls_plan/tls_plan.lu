@@ -54,9 +54,15 @@ pub fn peer_ip() -> int { 2 }
 
 fn unknown_peer() -> PeerPlan {
     PeerPlan {
-        known: false, kind: 0, url_host: "", reference_host: "",
-        reference_address: [], server_name: "", host_field: "",
-        dial_host: "", dial_port: 0,
+        known: false,
+        kind: 0,
+        url_host: "",
+        reference_host: "",
+        reference_address: [],
+        server_name: "",
+        host_field: "",
+        dial_host: "",
+        dial_port: 0,
     }
 }
 
@@ -96,9 +102,15 @@ pub fn dns_peer(host: str, header: str, dial: str, port: int) -> PeerPlan {
     let name = dns_name(host)
     if name == "" || dial == "" || port < 1 || port > 65535 { return unknown_peer() }
     PeerPlan {
-        known: true, kind: peer_dns(), url_host: copy host,
-        reference_host: copy name, reference_address: [], server_name: copy name,
-        host_field: copy header, dial_host: copy dial, dial_port: port,
+        known: true,
+        kind: peer_dns(),
+        url_host: copy host,
+        reference_host: copy name,
+        reference_address: [],
+        server_name: copy name,
+        host_field: copy header,
+        dial_host: copy dial,
+        dial_port: port,
     }
 }
 
@@ -109,9 +121,15 @@ pub fn ip_peer(address: List[byte], header: str, dial: str, port: int) -> PeerPl
         return unknown_peer()
     }
     PeerPlan {
-        known: true, kind: peer_ip(), url_host: "", reference_host: "",
-        reference_address: copy address, server_name: "", host_field: copy header,
-        dial_host: copy dial, dial_port: port,
+        known: true,
+        kind: peer_ip(),
+        url_host: "",
+        reference_host: "",
+        reference_address: copy address,
+        server_name: "",
+        host_field: copy header,
+        dial_host: copy dial,
+        dial_port: port,
     }
 }
 
@@ -146,16 +164,33 @@ fn directories(raw: str) -> List[str] {
 /// A supplied env-directory combined with explicit/env CAfile is unresolved;
 /// the observed failures do not identify a general suppression/union rule.
 pub fn root_intent(
-    files: List[str], dirs: List[str], bundle: str, env_file: str, env_dir: str,
-    default_file: str, default_dir: str,
+    files: List[str],
+    dirs: List[str],
+    bundle: str,
+    env_file: str,
+    env_dir: str,
+    default_file: str,
+    default_dir: str,
 ) -> RootIntent {
     var file = copy default_file, file_origin = "default"
-    if files.len > 0 { file = last(files, ""); file_origin = "cli" }
-    else if bundle != "" { file = copy bundle; file_origin = "curl-ca-bundle" }
-    else if env_file != "" { file = copy env_file; file_origin = "ssl-cert-file" }
+    if files.len > 0 {
+        file = last(files, "")
+        file_origin = "cli"
+    } else if bundle != "" {
+        file = copy bundle
+        file_origin = "curl-ca-bundle"
+    } else if env_file != "" {
+        file = copy env_file
+        file_origin = "ssl-cert-file"
+    }
     var dir = copy default_dir, dir_origin = "default"
-    if dirs.len > 0 { dir = last(dirs, ""); dir_origin = "cli" }
-    else if env_dir != "" { dir = copy env_dir; dir_origin = "ssl-cert-dir" }
+    if dirs.len > 0 {
+        dir = last(dirs, "")
+        dir_origin = "cli"
+    } else if env_dir != "" {
+        dir = copy env_dir
+        dir_origin = "ssl-cert-dir"
+    }
     let paths = directories(dir)
     var known = !file.contains("\0") && !dir.contains("\0")
     if dirs.len > 0 && dir == "" { known = false }
@@ -164,8 +199,12 @@ pub fn root_intent(
         known = false
     }
     RootIntent {
-        known: known, ca_file: file, file_origin: file_origin, ca_dirs: paths,
-        dir_origin: dir_origin, needs_index: dir != "",
+        known: known,
+        ca_file: file,
+        file_origin: file_origin,
+        ca_dirs: paths,
+        dir_origin: dir_origin,
+        needs_index: dir != "",
     }
 }
 
@@ -237,19 +276,40 @@ pub fn cache_unqualified() -> int { -1 }
 /// roots are metadata only; root_snapshot is an opaque caller-established
 /// immutable snapshot identity, not a certificate hash computed here.
 pub fn cache_intent(
-    scheme: str, host: str, port: int, route: str, mode: int, selected: str,
-    verify: bool, roots: RootIntent, root_snapshot: str,
+    scheme: str,
+    host: str,
+    port: int,
+    route: str,
+    mode: int,
+    selected: str,
+    verify: bool,
+    roots: RootIntent,
+    root_snapshot: str,
 ) -> CacheIntent {
-    let known = roots.known && (scheme == "https" || scheme == "http") &&
-        ascii_text(host) && port > 0 && port < 65536 && route != "" &&
-        mode >= 0 && mode <= 3 && (selected == "h2" || selected == "http/1.1") &&
-        root_snapshot != "" && !(roots.file_origin == "cli" && roots.ca_file == "")
+    let known = roots.known &&
+        (scheme == "https" || scheme == "http") &&
+        ascii_text(host) &&
+        port > 0 &&
+        port < 65536 &&
+        route != "" &&
+        mode >= 0 &&
+        mode <= 3 &&
+        (selected == "h2" || selected == "http/1.1") &&
+        root_snapshot != "" &&
+        !(roots.file_origin == "cli" && roots.ca_file == "")
     CacheIntent {
-        known: known, origin_scheme: copy scheme, origin_host: copy host,
-        origin_port: port, route_tag: copy route, requested_mode: mode,
-        selected_protocol: copy selected, verify_peer: verify,
-        ca_file: copy roots.ca_file, file_origin: copy roots.file_origin,
-        ca_dirs: copy roots.ca_dirs, dir_origin: copy roots.dir_origin,
+        known: known,
+        origin_scheme: copy scheme,
+        origin_host: copy host,
+        origin_port: port,
+        route_tag: copy route,
+        requested_mode: mode,
+        selected_protocol: copy selected,
+        verify_peer: verify,
+        ca_file: copy roots.ca_file,
+        file_origin: copy roots.file_origin,
+        ca_dirs: copy roots.ca_dirs,
+        dir_origin: copy roots.dir_origin,
         root_snapshot: copy root_snapshot,
     }
 }
@@ -267,16 +327,21 @@ fn same_directories(a: List[str], b: List[str]) -> bool {
 pub fn cache_relation(a: CacheIntent, b: CacheIntent) -> int {
     if !a.known || !b.known { return cache_unqualified() }
     let same = a.origin_scheme == b.origin_scheme &&
-        a.origin_host.lower() == b.origin_host.lower() && a.origin_port == b.origin_port &&
-        a.route_tag == b.route_tag && a.requested_mode == b.requested_mode &&
+        a.origin_host.lower() == b.origin_host.lower() &&
+        a.origin_port == b.origin_port &&
+        a.route_tag == b.route_tag &&
+        a.requested_mode == b.requested_mode &&
         a.selected_protocol == b.selected_protocol &&
         a.verify_peer == b.verify_peer &&
-        a.ca_file == b.ca_file && same_directories(a.ca_dirs, b.ca_dirs) &&
+        a.ca_file == b.ca_file &&
+        same_directories(a.ca_dirs, b.ca_dirs) &&
         a.root_snapshot == b.root_snapshot
     if !same { return cache_different() }
     if a.file_origin == b.file_origin && a.dir_origin == b.dir_origin { return cache_same() }
-    if a.ca_dirs.len == 0 && a.dir_origin == b.dir_origin &&
-        a.file_origin == "cli" && b.file_origin == "curl-ca-bundle" {
+    if a.ca_dirs.len == 0 &&
+        a.dir_origin == b.dir_origin &&
+        a.file_origin == "cli" &&
+        b.file_origin == "curl-ca-bundle" {
         return cache_same()
     }
     cache_unqualified()
