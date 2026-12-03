@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Controls for the test-only drip observer, without either HTTP client."""
-import importlib.util,pathlib,subprocess,unittest
+import importlib.util,json,pathlib,subprocess,tempfile,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 
 class Socket:
@@ -47,6 +47,15 @@ class DripObserver(unittest.TestCase):
   for n in (999,2001):
    raw=dict(status=28,stdout_hex=(b'x'*10).hex(),stderr_hex=('curl: (28) Operation timed out after %s milliseconds with 10 out of 100 bytes received\n'%n).encode().hex())
    self.assertIn('duration-outside-existing-band',self.p.observation_errors(raw))
+ def test_replay_diff_and_raw_stderr_are_preserved(self):
+  with tempfile.TemporaryDirectory() as d:
+   root=pathlib.Path(d);target=root/'target';target.mkdir()
+   diff={'expected':{'status':28,'stdout':(b'x'*10).hex()},'actual':{'status':28,'stdout':(b'x'*8).hex()}}
+   (target/'diff-maxtime-drip.example.json').write_text(json.dumps(diff))
+   raw=b'curl: (28) Operation timed out after 1012 milliseconds with 8 out of 100 bytes received\n'
+   (target/'timeout-durations.jsonl').write_text(json.dumps({'name':'maxtime-drip','stderr':raw.hex()})+'\n')
+   seen=self.p.replay_evidence(root)
+   self.assertEqual(seen['diff'],diff);self.assertEqual(seen['raw_stderr_hex'],raw.hex())
 
 if __name__=='__main__':
  result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(DripObserver))
