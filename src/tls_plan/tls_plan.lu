@@ -332,7 +332,6 @@ pub fn cache_relation(a: CacheIntent, b: CacheIntent) -> int {
         a.route_tag == b.route_tag &&
         a.requested_mode == b.requested_mode &&
         a.selected_protocol == b.selected_protocol &&
-        a.verify_peer == b.verify_peer &&
         a.ca_file == b.ca_file &&
         same_directories(a.ca_dirs, b.ca_dirs) &&
         a.root_snapshot == b.root_snapshot
