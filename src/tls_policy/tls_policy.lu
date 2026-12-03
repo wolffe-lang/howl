@@ -37,18 +37,25 @@ pub struct Diagnostic {
 
 /// Default TLS preference: h2, then HTTP/1.1.
 pub fn mode_auto() -> int { 0 }
+
 /// Explicit HTTP/1.1-only TLS offer.
 pub fn mode_h1() -> int { 1 }
+
 /// HTTP/2 preference with ordinary HTTP/1.1 fallback.
 pub fn mode_h2() -> int { 2 }
+
 /// HTTP/2-only TLS policy requiring a selected h2 value.
 pub fn mode_prior() -> int { 3 }
+
 /// Authentication has not completed; no application action is authorized.
 pub fn action_wait() -> int { 0 }
+
 /// A completed library result authorizes dispatch to the named protocol.
 pub fn action_use() -> int { 1 }
+
 /// A known policy refusal; do not write HTTP bytes.
 pub fn action_refuse() -> int { 2 }
+
 /// Missing/inconsistent facts; neither dispatch nor an invented error code.
 pub fn action_unqualified() -> int { 3 }
 
@@ -76,13 +83,16 @@ pub fn decide(mode: int, alpn: bool, complete: bool, selected: str) -> Decision 
     if selected != "" && selected != "h2" && selected != "http/1.1" {
         return no_decision(action_unqualified())
     }
-    if selected != "" && !alpn || mode == mode_h1() && selected == "h2" ||
+    if selected != "" && !alpn ||
+        mode == mode_h1() && selected == "h2" ||
         mode == mode_prior() && selected == "http/1.1" {
         return no_decision(action_unqualified())
     }
     if mode == mode_prior() && selected == "" {
         return Decision {
-            action: action_refuse(), protocol: "", code: 35,
+            action: action_refuse(),
+            protocol: "",
+            code: 35,
             message: "HTTP/2 over TLS requires negotiated h2",
         }
     }
@@ -93,16 +103,22 @@ pub fn decide(mode: int, alpn: bool, complete: bool, selected: str) -> Decision 
 // Private-to-howl category numbers, NOT std stage/reason discriminants.
 /// Known non-certificate handshake failure category, rendered as35.
 pub fn kind_handshake() -> int { 1 }
+
 /// Known certificate-path/policy failure category, rendered as60.
 pub fn kind_certificate() -> int { 2 }
+
 /// Known CertificateVerify failure category, rendered as35.
 pub fn kind_certificate_verify() -> int { 3 }
+
 /// Known server Finished verification failure category, rendered as35.
 pub fn kind_finished() -> int { 4 }
+
 /// Known TLS application receive failure category, rendered as56.
 pub fn kind_receive() -> int { 5 }
+
 /// Known TLS application send failure category, rendered as55.
 pub fn kind_send() -> int { 6 }
+
 /// Client-auth rejection, qualified only by protected116 and empty reply.
 pub fn kind_client_auth() -> int { 7 }
 
@@ -113,8 +129,20 @@ pub fn failure(kind: int, word: str) -> FailureView {
 
 /// Construct peer-alert facts. word is std helper metadata, never wire text.
 /// The caller supplies actual protection/auth-reply provenance; no inference.
-pub fn alert_failure(kind: int, word: str, alert: int, protected: bool, empty_auth: bool) -> FailureView {
-    FailureView { kind: kind, word: word, alert: alert, protected: protected, empty_auth: empty_auth }
+pub fn alert_failure(
+    kind: int,
+    word: str,
+    alert: int,
+    protected: bool,
+    empty_auth: bool,
+) -> FailureView {
+    FailureView {
+        kind: kind,
+        word: word,
+        alert: alert,
+        protected: protected,
+        empty_auth: empty_auth,
+    }
 }
 
 /// Legacy bad_signature/closed do not carry the facts this renderer needs.
@@ -123,7 +151,11 @@ pub fn unresolved(word: str) -> FailureView { failure(0, word) }
 fn token(word: str) -> bool {
     if word.len == 0 || word.len > 64 { return false }
     for c in word.bytes() {
-        if !(c >= 97 as byte && c <= 122 as byte || c >= 48 as byte && c <= 57 as byte || c == 95 as byte) {
+        if !(
+            c >= 97 as byte && c <= 122 as byte ||
+                c >= 48 as byte && c <= 57 as byte ||
+                c == 95 as byte
+        ) {
             return false
         }
     }
@@ -133,16 +165,15 @@ fn token(word: str) -> bool {
 fn known_reason(kind: int, word: str) -> bool {
     if kind == kind_certificate() {
         return match word {
-            "der" | "unsupported_alg" | "bad_signature" | "expired" | "not_yet_valid" |
-            "name_mismatch" | "not_ca" | "issuer_mismatch" | "unknown_critical" |
-            "weak_key" | "bad_usage" | "name_constraints" | "path_limit" | "unsupported_name" => true,
+            "der" | "unsupported_alg" | "bad_signature" | "expired" | "not_yet_valid" | "name_mismatch" | "not_ca" | "issuer_mismatch" | "unknown_critical" | "weak_key" | "bad_usage" | "name_constraints" | "path_limit" | "unsupported_name" =>
+                true,
             _ => false,
         }
     }
     if kind == kind_certificate_verify() {
         return match word {
-            "bad_signature" | "unsupported_alg" | "weak_key" | "der" | "decode_error" |
-            "decrypt_error" | "illegal_parameter" | "unexpected_message" => true,
+            "bad_signature" | "unsupported_alg" | "weak_key" | "der" | "decode_error" | "decrypt_error" | "illegal_parameter" | "unexpected_message" =>
+                true,
             _ => false,
         }
     }
@@ -154,22 +185,23 @@ fn known_reason(kind: int, word: str) -> bool {
     }
     if kind == kind_handshake() {
         return match word {
-            "io" | "closed" | "decode_error" | "bad_record_mac" | "unexpected_message" |
-            "illegal_parameter" | "unsupported_extension" | "missing_extension" |
-            "downgrade" | "handshake_failure" | "no_application_protocol" | "decrypt_error" |
-            "zero" | "handshake_limit" | "record_limit" | "unsupported_alg" | "weak_key" => true,
+            "io" | "closed" | "decode_error" | "bad_record_mac" | "unexpected_message" | "illegal_parameter" | "unsupported_extension" | "missing_extension" | "downgrade" | "handshake_failure" | "no_application_protocol" | "decrypt_error" | "zero" | "handshake_limit" | "record_limit" | "unsupported_alg" | "weak_key" =>
+                true,
             _ => false,
         }
     }
     if kind == kind_receive() {
         return match word {
-            "io" | "unexpected_eof" | "decode_error" | "bad_record_mac" | "unexpected_message" |
-            "post_handshake_limit" | "record_limit" | "session_failed" => true,
+            "io" | "unexpected_eof" | "decode_error" | "bad_record_mac" | "unexpected_message" | "post_handshake_limit" | "record_limit" | "session_failed" =>
+                true,
             _ => false,
         }
     }
     if kind == kind_send() {
-        return match word { "io" | "record_limit" | "session_failed" => true, _ => false }
+        return match word {
+            "io" | "record_limit" | "session_failed" => true,
+            _ => false,
+        }
     }
     false
 }
@@ -181,16 +213,25 @@ fn unknown() -> Diagnostic { Diagnostic { qualified: false, code: -1, text: "" }
 /// needs the separate operation/deadline context and is deliberately not guessed.
 /// NAME is an already derived invocation basename. No output is written here.
 pub fn render(name: str, f: FailureView) -> Diagnostic {
-    if name == "" || name.contains("\n") || name.contains("\r") || name.contains("\0") ||
-        !token(f.word) || f.word == "unknown_reason" || f.word == "unknown_stage" ||
-        f.alert < -1 || f.alert > 255 {
+    if name == "" ||
+        name.contains("\n") ||
+        name.contains("\r") ||
+        name.contains("\0") ||
+        !token(f.word) ||
+        f.word == "unknown_reason" ||
+        f.word == "unknown_stage" ||
+        f.alert < -1 ||
+        f.alert > 255 {
         return unknown()
     }
     if f.kind < 1 || f.kind > 7 { return unknown() }
     if f.kind == kind_client_auth() {
-        if f.word != "peer_alert" || f.alert != 116 || !f.protected || !f.empty_auth { return unknown() }
+        if f.word != "peer_alert" || f.alert != 116 || !f.protected || !f.empty_auth {
+            return unknown()
+        }
         return Diagnostic {
-            qualified: true, code: 56,
+            qualified: true,
+            code: 56,
             text: "{name}: (56) TLS peer rejected client authentication: certificate_required\n",
         }
     }
