@@ -16,7 +16,7 @@ class ObservedSocket:
  def __init__(self,sock,timeline,stop,delay):self.sock=sock;self.timeline=timeline;self.stop=stop;self.delay=delay
  def __getattr__(self,key):return getattr(self.sock,key)
  def sendall(self,data):
-  if data==b'x' and self.delay:
+  if data and data==b'x'*len(data) and self.delay:
    self.timeline.event('producer-wait',seconds=self.delay)
    if self.stop.wait(self.delay):
     self.timeline.event('send-cancelled',data_hex=data.hex());raise BrokenPipeError('probe stopped')
