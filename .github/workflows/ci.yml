@@ -111,3 +111,22 @@ jobs:
           export HOME="$PWD/target/home" TMPDIR="$PWD/target/tmp"
           tools/fetch-toolchain
           tools/gate macos
+      - name: Measure the timed drip fixture
+        if: always()
+        env:
+          HOWL_REV: ${{ github.sha }}
+          SHELL: /bin/sh
+        run: |
+          mkdir -p target/home target/tmp
+          export HOME="$PWD/target/home" TMPDIR="$PWD/target/tmp"
+          python3 -I tests/drip_probe_test.py
+          python3 -I tests/drip_probe.py --bin target/native/howl --out target/drip-probe.json
+      - name: Keep macOS replay evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-evidence
+          path: |
+            target/diff-*.json
+            target/timeout-durations.jsonl
+            target/drip-probe.json
