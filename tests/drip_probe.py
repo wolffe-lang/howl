@@ -68,10 +68,27 @@ def measure(binary,label,delay_ms):
  start=raw['start_ns'];sends=[dict(e,relative_start_ms=(e['start_ns']-start)/1000000,relative_end_ms=(e['end_ns']-start)/1000000) for e in timeline.events if e['kind']=='send']
  return dict(name=label,producer_delay_ms=delay_ms,option_args=row['args'],child=raw,client_wall_ms=(raw['end_ns']-start)/1000000,events=timeline.events,sends=sends,result=result,expected=expected,capture_agrees=result==expected,errors=errors)
 
+def replay_evidence(root):
+ # These are the ordinary gate's existing files. Do not rewrite their bytes
+ # or substitute the fresh probe's result for the original failing sample.
+ seen={};paths=sorted((root/'target').glob('diff-maxtime-drip.*.json'))
+ if len(paths)==1:seen.update(diff=json.loads(paths[0].read_text()),diff_file=paths[0].name)
+ elif paths:seen['diffs']={p.name:json.loads(p.read_text()) for p in paths}
+ log=root/'target/timeout-durations.jsonl'
+ if log.exists():
+  for line in log.read_text().splitlines():
+   row=json.loads(line)
+   if row.get('name')=='maxtime-drip':seen['raw_stderr_hex']=row['stderr']
+ return seen
+
 def main():
  p=argparse.ArgumentParser();p.add_argument('--bin',type=pathlib.Path,default=ROOT/'target/native/howl');p.add_argument('--out',type=pathlib.Path,default=ROOT/'target/drip-probe.json');a=p.parse_args()
  a.out.parent.mkdir(parents=True,exist_ok=True)
- report=dict(revision=os.environ.get('HOWL_REV','unknown'),observations=[],purpose='diagnostic; ordinary replay is unchanged')
+ report=dict(revision=os.environ.get('HOWL_REV','unknown'),observations=[],purpose='diagnostic; ordinary replay is unchanged',ordinary_replay=replay_evidence(ROOT))
+ for side,result in report['ordinary_replay'].get('diff',{}).items():
+  print('REPLAY-DRIP '+side+' status='+str(result.get('status'))+' stdout_bytes='+str(len(bytes.fromhex(result.get('stdout',''))))+' stderr='+repr(bytes.fromhex(result.get('stderr','')))+' duration_error='+repr(result.get('duration_error')),flush=True)
+ if 'raw_stderr_hex' in report['ordinary_replay']:print('REPLAY-DRIP-RAW '+repr(bytes.fromhex(report['ordinary_replay']['raw_stderr_hex'])),flush=True)
+ a.out.write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
  if not a.bin.is_file():
   report['setup_error']='no native binary; probe not run';a.out.write_text(json.dumps(report,indent=2)+'\n');print('FAIL drip-probe-no-native-binary');return 1
  binary=a.bin.resolve();report['binary_sha256']=hashlib.sha256(binary.read_bytes()).hexdigest()
