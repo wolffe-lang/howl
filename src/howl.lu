@@ -209,7 +209,7 @@ fn exchange(
         mut pool,
     ) else |e| match e {
         ConnectTimeout(ms) => {
-            diagnostic(o, 28, "Connection timed out after {ms} milliseconds")
+            diagnostic(o, 28, "Operation timed out after {ms} milliseconds with 0 bytes received")
             code = 28
         },
         timeout => {
