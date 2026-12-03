@@ -130,8 +130,9 @@ fn directories(raw: str) -> List[str] {
     var out = List[str]()
     if raw == "" { return out }
     var start = 0
-    for i in 0..raw.len {
-        if raw[i..i + 1] == ":" {
+    let bytes = raw.bytes()
+    for i in 0..bytes.len {
+        if bytes[i] == 58 as byte {
             (mut out).push(copy raw[start..i])
             start = i + 1
         }
@@ -206,8 +207,9 @@ pub fn file_action(r: RootIntent, verify: bool, exists: bool, pem_state: int) ->
 /// Syntactic candidate only: eight lowercase hex digits, dot, canonical int64
 /// collision suffix. No hash equality, filesystem lookup or trust is implied.
 pub fn index_name(name: str) -> bool {
-    if name.len < 10 || name.len > 28 || name[8..9] != "." { return false }
+    if name.len < 10 || name.len > 28 { return false }
     let b = name.bytes()
+    if b[8] != 46 as byte { return false }
     for i in 0..8 {
         let c = b[i] as int
         if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return false }
