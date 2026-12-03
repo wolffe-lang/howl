@@ -11,9 +11,57 @@ fn duration(o: options.Options, name: str) -> int {
 }
 
 fn main() {
-    let names = ["max-time", "connect-timeout", "retry-delay", "retry-max-time", "expect100-timeout"]
-    let values = ["0", "00", "0.0", "0x10", "0.", "00.", "1", "1.", "1.s", "1..5", "1.,5", "1s", "1e1", "1,5", "1.5.5", "10.", "0.0000001", "1.999999", "9223372036854774", "9223372036854774.999999"]
-    let wanted = [0, 0, 0, 0, 0, 0, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1500, 10000, 0, 1999, 9223372036854774000, 9223372036854774999]
+    let names = [
+        "max-time",
+        "connect-timeout",
+        "retry-delay",
+        "retry-max-time",
+        "expect100-timeout",
+    ]
+    let values = [
+        "0",
+        "00",
+        "0.0",
+        "0x10",
+        "0.",
+        "00.",
+        "1",
+        "1.",
+        "1.s",
+        "1..5",
+        "1.,5",
+        "1s",
+        "1e1",
+        "1,5",
+        "1.5.5",
+        "10.",
+        "0.0000001",
+        "1.999999",
+        "9223372036854774",
+        "9223372036854774.999999",
+    ]
+    let wanted = [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1000,
+        1500,
+        10000,
+        0,
+        1999,
+        9223372036854774000,
+        9223372036854774999,
+    ]
     for name in names {
         for i in 0..values.len {
             let groups = options.groups(["-q", "--{name}", values[i]])
@@ -22,7 +70,17 @@ fn main() {
             let expected = if name == "expect100-timeout" && wanted[i] == 0 then 1000 else wanted[i]
             assert(duration(o, name) == expected)
         }
-        for value in ["", ".1", "-1", "+1", " 1", "inf", "nan", "9223372036854775", "99999999999999999999"] {
+        for value in [
+            "",
+            ".1",
+            "-1",
+            "+1",
+            " 1",
+            "inf",
+            "nan",
+            "9223372036854775",
+            "99999999999999999999",
+        ] {
             let groups = options.groups(["-q", "--{name}", value])
             let spell = if name == "max-time" then "-m" else "--{name}"
             assert(groups[0].problem == "option {spell}: expected a proper numerical parameter")
