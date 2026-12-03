@@ -4,7 +4,7 @@
 Every check is named and runs without curl or howl: a raw-socket client drives
 the scripted server directly, so the rows hold on macOS and Linux alike.
 """
-import hashlib,importlib.util,json,os,pathlib,socket,tempfile
+import hashlib,importlib.util,json,os,pathlib,socket,subprocess,sys,tempfile
 root=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 (root/'target').mkdir(exist_ok=True);failed=[]
@@ -198,4 +198,5 @@ for name,fn in [('fixture-rows-unique',rows_unique),('fixture-rows-casefold',row
                 ('fixture-expect-final',expect_final),('fixture-unscripted-request',unscripted),('fixture-unused-steps',unused),
                 ('fixture-row-plan',row_plan),('fixture-family-identity',family_identity),('fixture-stray-one-write',stray_one_write),
                 ('fixture-stray-limit',stray_limit),('fixture-stray-reuse-named',stray_reuse_named)]:check(name,fn)
-raise SystemExit(1 if failed else 0)
+timeout_rows=subprocess.run([sys.executable,'-I',str(root/'tests/fixture_timeout_test.py')])
+raise SystemExit(1 if failed or timeout_rows.returncode else 0)
