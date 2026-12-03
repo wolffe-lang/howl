@@ -9,7 +9,7 @@ steps, one per request in arrival order, and every request is recorded raw
 with its listener and connection. Each family has its own capture, whose
 identity is this file's digest, the family file's digest and the oracle pin.
 """
-import hashlib,importlib.util,json,os,pathlib,socket,struct,subprocess,tempfile,threading,time
+import hashlib,importlib.util,json,os,pathlib,re,socket,struct,subprocess,tempfile,threading,time
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 PORT=18780
 UMASK=0o022
@@ -17,7 +17,7 @@ CASES=ROOT/'tests/cases'
 PREFIX=['-q','-sS','--http1.1']
 # URL spellings for scripted rows. `localhost` is another host for redirect
 # origin rules; it reaches the same 127.0.0.1 listener (::1 is refused at once).
-ORIGINS={'{A}':'http://127.0.0.1:18780','{B}':'http://127.0.0.1:18781','{L}':'http://localhost:18780','{R}':'http://127.0.0.1:18782'}
+ORIGINS={'{A}':'http://127.0.0.1:18780','{B}':'http://127.0.0.1:18781','{L}':'http://localhost:18780','{R}':'http://127.0.0.1:18782','{H}':'http://127.0.0.1:18783'}
 LISTEN={'A':('127.0.0.1',18780),'B':('127.0.0.1',18781)}
 PROXIES=['http_proxy','https_proxy','all_proxy','no_proxy','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY']
 
@@ -112,14 +112,24 @@ class Server:
  `('sleep',s)`, `('hold',)` until the client closes, `('reset',)`). Without
  `keep` the server half-closes after its reply and drains what the client
  still sends."""
- def __init__(self,script):
+ def __init__(self,script,held=False):
   for step in script:
    if isinstance(step,dict):stray_fits(step)
   self.script=list(script);self.lock=threading.Lock();self.requests=[];self.errors=[];self.unscripted=0;self.conns=0
-  self.stop=threading.Event();self.threads=[];self.socks=[]
+  self.stop=threading.Event();self.threads=[];self.socks=[];self.fillers=[]
   for name,addr in LISTEN.items():
    s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(addr);s.listen(16);s.settimeout(.05);self.socks.append(s)
    t=threading.Thread(target=self.accept,args=(name,s),daemon=True);t.start();self.threads.append(t)
+  if held:
+   # Fill a listener we never accept from: a further dial must wait, on loopback.
+   addr=('127.0.0.1',18783)
+   s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(addr);s.listen(0);self.socks.append(s)
+   for _ in range(4):
+    c=socket.socket();c.setblocking(False)
+    try:c.connect(addr)
+    except (BlockingIOError,InterruptedError):pass
+    self.fillers.append(c)
+   self.stop.wait(.3)
  def accept(self,name,s):
   while not self.stop.is_set():
    try:c,_=s.accept()
@@ -160,7 +170,7 @@ class Server:
     length=int(fields[b'content-length']) if fields.get(b'content-length',b'').isdigit() else 0
     expect=fields.get(b'expect',b'').lower()==b'100-continue';mode=step.get('expect','continue')
     body=b''
-    if not (expect and mode=='final'):
+    if not step.get('nobody') and not (expect and mode=='final'):
      if expect and mode=='continue' and (chunked or length):sock.sendall(b'HTTP/1.1 100 Continue\r\n\r\n')
      try:
       if chunked:
@@ -178,7 +188,13 @@ class Server:
     ops=ops_of(step)
     for op in ops:
      if op[0]=='send':sock.sendall(op[1])
-     elif op[0]=='sleep':time.sleep(op[1])
+     elif op[0]=='sleep':self.stop.wait(op[1])
+     elif op[0]=='drip':
+      for _ in range(op[3]):
+       if self.stop.is_set():return
+       sock.sendall(op[1])
+       if self.stop.wait(op[2]):return
+     elif op[0]=='hold-noread':self.stop.wait(30);return
      elif op[0]=='hold':
       try:
        while not self.stop.is_set() and sock.recv(65536):pass
@@ -196,7 +212,7 @@ class Server:
   finally:sock.close()
  def close(self):
   self.stop.set()
-  for s in self.socks:s.close()
+  for s in self.socks+self.fillers:s.close()
   with self.lock:threads=list(self.threads)
   for t in threads:t.join(12)
   if any(t.is_alive() for t in threads):raise RuntimeError('fixture thread did not stop')
@@ -248,17 +264,41 @@ def tree(work):
 
 def substitute(head):return head.replace(b'User-Agent: howl/0.1.0\r\n',b'User-Agent: curl/8.23.0\r\n')
 
+def timeout_bytes(row,stderr):
+ """Only named duration fields are structural. Every occurrence must be inside
+ its row's [limit, limit + 1000] band; all other bytes remain literal."""
+ if 'limits' in row:
+  pattern=rb'(?m)^curl: \(28\) (?:Operation|Connection) timed out after ([0-9]+) milliseconds(?= with |$)'
+  matches=list(re.finditer(pattern,stderr));limits=row['limits']
+  if len(matches)!=len(limits):raise ValueError('timeout duration count differs')
+  for match,limit in zip(matches,limits):
+   if not limit<=int(match[1])<=limit+1000:raise ValueError('timeout duration outside row band')
+  for match in reversed(matches):stderr=stderr[:match.start(1)]+b'N'+stderr[match.end(1):]
+ if row.get('refusal'):
+  pattern=rb'(?m)^curl: \(7\) Failed to connect to 127\.0\.0\.1:18782 after ([0-9]+) ms: Could not connect to server$'
+  matches=list(re.finditer(pattern,stderr))
+  if len(matches)!=1 or not 0<=int(matches[0][1])<=10000:raise ValueError('refusal duration outside row band')
+  match=matches[0];stderr=stderr[:match.start(1)]+b'N'+stderr[match.end(1):]
+ return stderr
+
 def execute_script(binary,row,work):
  for name,data in row.get('inputs',{}).items():
   p=work/name;p.parent.mkdir(parents=True,exist_ok=True)
   if data is None:p.mkdir(exist_ok=True)
   else:p.write_bytes(data)
  argv,env=plan(binary,row,work)
- server=Server(row['script'])
+ server=Server(row['script'],held=row.get('held',False))
  try:p=subprocess.run(argv,cwd=work,env=env,input=row.get('stdin',b''),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=row.get('timeout',10))
  finally:seen=server.close()
  requests=[{'listener':r['listener'],'conn':r['conn'],'head':substitute(r['head']).hex(),'body':body_record(r['body'])} for r in seen['requests']]
- return dict(stdout=p.stdout.hex(),stderr=p.stderr.hex(),status=p.returncode,files=tree(work),requests=requests,unscripted=seen['unscripted'],unused=seen['unused'])
+ result=dict(stdout=p.stdout.hex(),stderr=p.stderr.hex(),status=p.returncode,files=tree(work),requests=requests,unscripted=seen['unscripted'],unused=seen['unused'])
+ if 'limits' in row or row.get('refusal'):
+  # Keep actual measured stderr as evidence, never as a nondeterministic capture key.
+  log=ROOT/'target/timeout-durations.jsonl';log.parent.mkdir(exist_ok=True)
+  with log.open('a') as out:out.write(json.dumps(dict(name=row['name'],binary=str(binary),stderr=p.stderr.hex()))+'\n')
+  try:result['stderr']=timeout_bytes(row,p.stderr).hex()
+  except ValueError as e:result['duration_error']=str(e)
+ return result
 
 def folder(name):
  """The file-system name for row `name`: the name, a dot and the first eight
@@ -305,7 +345,12 @@ def run(binary,reference=None,capture=None,only=None,family=None):
  with tempfile.TemporaryDirectory(prefix='oracle-',dir=ROOT/'target') as d:
   base=pathlib.Path(d);have={r['name']:execute(binary,r,base) for r in selected}
  ident=identity(family);captured={'family':family,'identity':ident,'cases':have}
- if capture:pathlib.Path(capture).parent.mkdir(parents=True,exist_ok=True);pathlib.Path(capture).write_text(json.dumps(captured,sort_keys=True)+'\n')
+ if capture:
+  bad=[name for name,value in have.items() if value.get('duration_error')]
+  if bad:
+   for name in bad:print('FAIL '+name+' '+have[name]['duration_error'],flush=True)
+   raise SystemExit(1)
+  pathlib.Path(capture).parent.mkdir(parents=True,exist_ok=True);pathlib.Path(capture).write_text(json.dumps(captured,sort_keys=True)+'\n')
  if reference:
   expected=json.loads(pathlib.Path(reference).read_text())
   for key,message in [('server','fixture server changed since oracle capture'),('cases','case family changed since oracle capture'),('pin','oracle pin changed since capture')]:
