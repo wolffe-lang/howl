@@ -150,4 +150,30 @@ howl_scripted('curlrc-line3',RC_LINE3,(0,b'OK',b"curl: home/.curlrc:3 config fil
 howl_scripted('config-not-yet-option',dict(name='cfg-not-yet',args=['-K','cfg'],urls=['{A}/x'],inputs={'cfg':b'verbose\n'},script=[OKR]),(2,b'',b'curl: not yet implemented: --verbose (cfg:1)\n',[]))
 howl_scripted('curlrc-not-yet-option',dict(name='rc-not-yet',args=[],urls=['{A}/x'],prefix=['-sS','--http1.1'],env={'HOME':'home','CURL_HOME':None,'XDG_CONFIG_HOME':None},inputs={'home/.curlrc':b'verbose\n'},script=[OKR]),(2,b'',b'curl: not yet implemented: --verbose (home/.curlrc:1)\n',[]))
 howl_scripted('remote-header-name-retry',J_RETRY,(0,b'',b'',[(b'GET /x HTTP/1.1',b'')]*2,{'x':None,'second.txt':b'good'}),files=['x','second.txt'])
+# Duration syntax and expired writes have independent oracle and howl rows.
+timeout_cases=f.families()['timeout']
+def duration_policy(name,program,row,want):
+ with tempfile.TemporaryDirectory(prefix='policy-',dir=root/'target') as d:
+  r=f.execute(program,row,pathlib.Path(d))
+  got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']),[(bytes.fromhex(q['head']).split(b'\r\n')[0],bytes.fromhex(q['body'])) for q in r['requests']])
+  if got!=want or r.get('duration_error'):
+   failed.append(name);print('FAIL '+name+' '+repr(got)+' '+r.get('duration_error',''),flush=True)
+  else:print('PASS '+name,flush=True)
+for opt,label,value,row in timeout_cases.dot_policies():
+ spell='-m' if opt=='max-time' else '--'+opt
+ error=("curl: option %s: too large number\ncurl: try 'curl --help' or 'curl --manual' for more information\n"%spell).encode()
+ if sys.platform.startswith('linux') and oracle.exists():duration_policy('oracle-duration-dot-'+opt+'-'+label,oracle,row,(2,b'',error,[]))
+ duration_policy('howl-duration-dot-'+opt+'-'+label,binary,row,(0,b'OK',b'',GETX))
+OPERATION=b'curl: (28) Operation timed out after N milliseconds with 0 bytes received\n'
+CONNECTION=b'curl: (28) Connection timed out after N milliseconds\n'
+for row in timeout_cases.dot_semantics():
+ if row['name']=='howl-maxtime-trailing-dot':want=(28,b'',OPERATION,GETX)
+ elif row['name']=='howl-connect-trailing-dot':want=(28,b'',CONNECTION,[])
+ else:want=(0,b'OK',b'',GETX)
+ duration_policy(row['name'],binary,row,want)
+for source,method in [('maxtime-upload',b'PUT'),('timeout-stall-data',b'POST'),('timeout-stall-stdin',b'PUT')]:
+ row=next(r for r in timeout_cases.cases() if r['name']==source)
+ want=(28,b'',OPERATION,[(method+b' /x HTTP/1.1',b'')])
+ if sys.platform.startswith('linux') and oracle.exists():duration_policy('oracle-expired-write-'+source,oracle,row,want)
+ duration_policy('howl-expired-write-'+source,binary,row,want)
 raise SystemExit(1 if failed else 0)

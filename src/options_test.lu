@@ -1,0 +1,40 @@
+//! member: false
+
+use options
+
+fn duration(o: options.Options, name: str) -> int {
+    if name == "max-time" { return o.max_ms }
+    if name == "connect-timeout" { return o.connect_ms }
+    if name == "retry-delay" { return o.retry_delay_ms }
+    if name == "retry-max-time" { return o.retry_max_ms }
+    o.expect_ms
+}
+
+fn main() {
+    let names = ["max-time", "connect-timeout", "retry-delay", "retry-max-time", "expect100-timeout"]
+    let values = ["0", "00", "0.0", "0x10", "0.", "00.", "1", "1.", "1.s", "1..5", "1.,5", "1s", "1e1", "1,5", "1.5.5", "10.", "0.0000001", "1.999999", "9223372036854774", "9223372036854774.999999"]
+    let wanted = [0, 0, 0, 0, 0, 0, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1500, 10000, 0, 1999, 9223372036854774000, 9223372036854774999]
+    for name in names {
+        for i in 0..values.len {
+            let groups = options.groups(["-q", "--{name}", values[i]])
+            let o = groups[0]
+            assert(o.problem == "")
+            let expected = if name == "expect100-timeout" && wanted[i] == 0 then 1000 else wanted[i]
+            assert(duration(o, name) == expected)
+        }
+        for value in ["", ".1", "-1", "+1", " 1", "inf", "nan", "9223372036854775", "99999999999999999999"] {
+            let groups = options.groups(["-q", "--{name}", value])
+            let spell = if name == "max-time" then "-m" else "--{name}"
+            assert(groups[0].problem == "option {spell}: expected a proper numerical parameter")
+            assert(groups[0].hint)
+        }
+        let missing = options.groups(["-q", "--{name}"])
+        let spell = if name == "max-time" then "-m" else "--{name}"
+        assert(missing[0].problem == "option {spell}: requires parameter")
+    }
+    let attached = options.groups(["-q", "-m0.25"])
+    assert(attached[0].max_ms == 250)
+    let last = options.groups(["-q", "-m1", "--max-time", "0"])
+    assert(last[0].max_ms == 0)
+    print("PASS duration-options")
+}
