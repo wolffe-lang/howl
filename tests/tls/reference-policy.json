@@ -1,0 +1,304 @@
+{
+  "schema": 1,
+  "scope": "reference byte projection paired with pure policy driver; no live howl TLS qualification",
+  "oracle": {
+    "version": "8.23.0",
+    "binary_sha256": "aaaa051e45d43a6fcc0f47dd1d48efadee215f3c3f581cec1c90cab14ca0dae3",
+    "tls_runtime": "OpenSSL/3.0.13",
+    "http2_runtime": "nghttp2/1.59.0"
+  },
+  "pairs": [
+    {
+      "name": "prior-omission",
+      "reference": {
+        "source_record_sha256": "b72d1fcc1cef013ffdfab2bfcb79cc3e52bdc897afab35e0b9833fc25fb8eacb",
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http2-prior-knowledge",
+          "--cacert",
+          "pki/root.pem",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "b.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test:18781:127.0.0.1",
+          "https://a.test:18780/x"
+        ],
+        "exit": 0,
+        "stdout_hex": "4f4b",
+        "stderr_hex": "",
+        "client_alpn_hex": [
+          "6832"
+        ],
+        "client_extensions": [
+          0,
+          11,
+          10,
+          16,
+          22,
+          23,
+          49,
+          13,
+          43,
+          45,
+          51,
+          21
+        ],
+        "server_selection_hex": "",
+        "requests": [
+          {
+            "protocol": "h2",
+            "stream": 1,
+            "field_block": "828741891ae92a13702f3af03f04022f787a8825b650c3cb8995c153032a2f2a",
+            "fields": [
+              [
+                "3a6d6574686f64",
+                "474554"
+              ],
+              [
+                "3a736368656d65",
+                "6874747073"
+              ],
+              [
+                "3a617574686f72697479",
+                "612e746573743a3138373830"
+              ],
+              [
+                "3a70617468",
+                "2f78"
+              ],
+              [
+                "757365722d6167656e74",
+                "6375726c2f382e32332e30"
+              ],
+              [
+                "616363657074",
+                "2a2f2a"
+              ]
+            ],
+            "body": ""
+          }
+        ],
+        "http_frames": [
+          {
+            "header": "000012040000000000",
+            "payload": "000300000064000400010000000200000000"
+          },
+          {
+            "header": "000004080000000000",
+            "payload": "3e7f0001"
+          },
+          {
+            "header": "000020010500000001",
+            "payload": "828741891ae92a13702f3af03f04022f787a8825b650c3cb8995c153032a2f2a"
+          }
+        ],
+        "responses_completed": 1
+      },
+      "projection_sha256": "c686e5c5b2116f8221793d90b304d87e810cab1c5e7a6b135fc0fcc3dcc5e93b",
+      "policy": {
+        "driver_command": "prior-omit",
+        "scope": "pure-process-only",
+        "exit": 35,
+        "stdout_hex": "",
+        "stderr_template": "{program}: (35) HTTP/2 over TLS requires negotiated h2\n"
+      }
+    },
+    {
+      "name": "prior-no-alpn",
+      "reference": {
+        "source_record_sha256": "dbdbad0818461c4f50a742c3f0235f46dc0643b4d89953c3e88fbfeaf894927b",
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http2-prior-knowledge",
+          "--no-alpn",
+          "--cacert",
+          "pki/root.pem",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "b.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test:18781:127.0.0.1",
+          "https://a.test:18780/x"
+        ],
+        "exit": 0,
+        "stdout_hex": "4f4b",
+        "stderr_hex": "",
+        "client_alpn_hex": [],
+        "client_extensions": [
+          0,
+          11,
+          10,
+          22,
+          23,
+          49,
+          13,
+          43,
+          45,
+          51,
+          21
+        ],
+        "server_selection_hex": "",
+        "requests": [
+          {
+            "protocol": "h2",
+            "stream": 1,
+            "field_block": "828741891ae92a13702f3af03f04022f787a8825b650c3cb8995c153032a2f2a",
+            "fields": [
+              [
+                "3a6d6574686f64",
+                "474554"
+              ],
+              [
+                "3a736368656d65",
+                "6874747073"
+              ],
+              [
+                "3a617574686f72697479",
+                "612e746573743a3138373830"
+              ],
+              [
+                "3a70617468",
+                "2f78"
+              ],
+              [
+                "757365722d6167656e74",
+                "6375726c2f382e32332e30"
+              ],
+              [
+                "616363657074",
+                "2a2f2a"
+              ]
+            ],
+            "body": ""
+          }
+        ],
+        "http_frames": [
+          {
+            "header": "000012040000000000",
+            "payload": "000300000064000400010000000200000000"
+          },
+          {
+            "header": "000004080000000000",
+            "payload": "3e7f0001"
+          },
+          {
+            "header": "000020010500000001",
+            "payload": "828741891ae92a13702f3af03f04022f787a8825b650c3cb8995c153032a2f2a"
+          }
+        ],
+        "responses_completed": 1
+      },
+      "projection_sha256": "cfb5dcabbbb3a76c2d28229b7323fe409858bc38600f0d320e05a0c6490c807a",
+      "policy": {
+        "driver_command": "prior-no-alpn",
+        "scope": "pure-process-only",
+        "exit": 35,
+        "stdout_hex": "",
+        "stderr_template": "{program}: (35) HTTP/2 over TLS requires negotiated h2\n"
+      }
+    },
+    {
+      "name": "unoffered-selection",
+      "reference": {
+        "source_record_sha256": "afe8838413a385300c8f855cb633d03be99dc382b05b1f8ab1771dbecce40eab",
+        "argv_tail": [
+          "-q",
+          "-sS",
+          "--http1.1",
+          "--cacert",
+          "pki/root.pem",
+          "--resolve",
+          "a.test:18780:127.0.0.1",
+          "--resolve",
+          "b.test:18780:127.0.0.1",
+          "--resolve",
+          "a.test:18781:127.0.0.1",
+          "https://a.test:18780/x"
+        ],
+        "exit": 0,
+        "stdout_hex": "4f4b",
+        "stderr_hex": "",
+        "client_alpn_hex": [
+          "687474702f312e31"
+        ],
+        "client_extensions": [
+          0,
+          11,
+          10,
+          16,
+          22,
+          23,
+          49,
+          13,
+          43,
+          45,
+          51,
+          21
+        ],
+        "server_selection_hex": "6832",
+        "requests": [
+          {
+            "protocol": "h2",
+            "stream": 1,
+            "field_block": "828741891ae92a13702f3af03f04022f787a8825b650c3cb8995c153032a2f2a",
+            "fields": [
+              [
+                "3a6d6574686f64",
+                "474554"
+              ],
+              [
+                "3a736368656d65",
+                "6874747073"
+              ],
+              [
+                "3a617574686f72697479",
+                "612e746573743a3138373830"
+              ],
+              [
+                "3a70617468",
+                "2f78"
+              ],
+              [
+                "757365722d6167656e74",
+                "6375726c2f382e32332e30"
+              ],
+              [
+                "616363657074",
+                "2a2f2a"
+              ]
+            ],
+            "body": ""
+          }
+        ],
+        "http_frames": [
+          {
+            "header": "000012040000000000",
+            "payload": "000300000064000400010000000200000000"
+          },
+          {
+            "header": "000004080000000000",
+            "payload": "3e7f0001"
+          },
+          {
+            "header": "000020010500000001",
+            "payload": "828741891ae92a13702f3af03f04022f787a8825b650c3cb8995c153032a2f2a"
+          }
+        ],
+        "responses_completed": 1
+      },
+      "projection_sha256": "8ad8656fc0c9cd2707fb23c0c725cb9571639dc69671e999a9cf5b1c1efe96b7",
+      "policy": {
+        "driver_command": "unoffered",
+        "scope": "pure-process-only",
+        "exit": 35,
+        "stdout_hex": "",
+        "stderr_template": "{program}: (35) TLS handshake failed: illegal_parameter\n"
+      }
+    }
+  ]
+}
