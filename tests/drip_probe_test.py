@@ -26,6 +26,10 @@ class DripObserver(unittest.TestCase):
   timeline=self.p.Timeline();sock=Socket();stop=Stop();seen=self.p.ObservedSocket(sock,timeline,stop,.025)
   seen.sendall(b'header');seen.sendall(b'x')
   self.assertEqual(stop.calls,[.025]);self.assertEqual(sock.sent,[b'header',b'x'])
+ def test_known_delay_also_applies_to_early_payload_pulses(self):
+  timeline=self.p.Timeline();sock=Socket();stop=Stop();seen=self.p.ObservedSocket(sock,timeline,stop,.025)
+  for data in (b'xxxx',b'xxx',b'xxx'):seen.sendall(data)
+  self.assertEqual(stop.calls,[.025,.025,.025]);self.assertEqual(sock.sent,[b'xxxx',b'xxx',b'xxx'])
  def test_cancelled_delay_does_not_claim_a_send(self):
   timeline=self.p.Timeline();sock=Socket();seen=self.p.ObservedSocket(sock,timeline,Stop(True),.025)
   with self.assertRaises(BrokenPipeError):seen.sendall(b'x')
