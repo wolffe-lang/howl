@@ -355,9 +355,8 @@ fn fetch(
 ) -> int {
     r.began = time.now()
     r.until = if o.max_ms > 0 {
-        // A measured, accepted huge duration may exceed the clock's remaining
-        // range. Its end is then the last representable instant, not a refusal.
-        time.deadline_after(time.millis(o.max_ms)) else time.Instant { ms: 9223372036854775807 }
+        let ms = o.max_ms + 1200
+        time.deadline_after(time.millis(ms)) else time.Instant { ms: 9223372036854775807 }
     } else {
         time.Instant { ms: 0 }
     }
