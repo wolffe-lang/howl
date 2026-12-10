@@ -95,7 +95,9 @@
   `ci/oracle-image-test.py`.
 - `tools/gate`: named leaves with every exit visible; failed dependencies remain
   red, not successful skips. `ci/Containerfile` supplies oracle build tools;
-  `.github/workflows/ci.yml` selects the Linux PR or full Linux/macOS tier.
+  `.github/workflows/ci.yml` selects the Linux PR or full Linux/macOS tier,
+  and its plan line names the event, action, label and labels it chose from;
+  `ci/plan-test.py` runs the plan step's own script for its rows.
 
 ## Buffer model
 
