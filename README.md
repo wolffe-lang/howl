@@ -103,8 +103,14 @@ tools/measure
 ```
 
 Oracle staging runs inside `ci/Containerfile` at `/work`, whose packages all
-come from one dated Ubuntu snapshot, trusted through a ca-certificates package
-kept in the tree by digest. `tools/fetch-oracle`
+come from one dated Ubuntu snapshot. The image is built with no network: every
+package it installs is a file of `ci/oracle-inputs.lock`, named by its size and
+SHA512 from Ubuntu's signed package indexes, which `ci/oracle-inputs` fetches
+first from the first source that gives exactly those bytes (the Actions cache,
+the archive's pool, Launchpad's librarian, the snapshot archive; the pool goes
+first because it stayed fast and whole through the snapshot archive's outage of
+December 2026). A file no source gives ends with `FETCH-FAILURE`, exit 75.
+`tools/fetch-oracle`
 checks the signed archive, signing fingerprint, six exact binary-library
 packages, runtime library digests and final executable digest. Its upstream
 source tree is build input only, never design reference. Stage downloads before
