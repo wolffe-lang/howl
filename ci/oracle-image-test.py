@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""The oracle image comes from the cache when it can, is built and saved
-when it cannot, and a package-mirror failure during the build is reported
-as a fetch failure (status 75), never as a gate verdict."""
+"""The CI image comes from the cache when it can, and is built with no
+network and saved when it cannot. Its inputs are fetched before the build
+(ci/oracle-inputs, exit 75 on a fetch failure), so a failed build fetched
+nothing and is never called a fetch failure. The Linux job's limit covers
+the inputs' fetch step, the image step and what follows."""
 import os
 import pathlib
 import subprocess
@@ -55,18 +57,18 @@ class OracleImage(unittest.TestCase):
         self.assertIn('load', calls)
         self.assertNotIn('build', calls)
 
-    def test_missing_cache_builds_and_saves(self):
+    def test_missing_cache_builds_offline_and_saves(self):
         p, calls = self.run_image()
         self.assertEqual(p.returncode, 0)
         self.assertEqual([c for c in calls if c in ('build', 'save')], ['build', 'save'])
         self.assertTrue((self.cache / 'oracle-image.tar').is_file())
+        build = next(l for l in self.log.read_text().splitlines() if l.startswith('build '))
+        self.assertIn('--network=none', build, 'the build has no network')
 
-    def test_mirror_failure_is_a_fetch_failure(self):
+    def test_a_build_is_never_called_a_fetch_failure(self):
         p, calls = self.run_image('fetch')
-        self.assertEqual(p.returncode, 75)
-        self.assertIn('FETCH-FAILURE oracle image', p.stdout)
-        self.assertIn('::error title=Package mirror fetch failure::', p.stdout)
-        self.assertIn('not a gate verdict', p.stdout)
+        self.assertEqual(p.returncode, 1)
+        self.assertNotIn('FETCH-FAILURE oracle image', p.stdout)
         self.assertNotIn('save', calls)
         self.assertFalse((self.cache / 'oracle-image.tar').exists())
 
@@ -84,26 +86,13 @@ class OracleImage(unittest.TestCase):
         self.assertEqual([c for c in calls if c in ('load', 'build', 'save')], ['load', 'build', 'save'])
 
 
-# Time the image step needs beyond the fetch ladder: the base image, the local
-# install from already fetched archives, the layer export and the cache save.
+# The inputs' whole-set bound (ci/oracle-inputs, ORACLE_INPUTS_BUDGET's default) and what the image step
+# needs: the base image, the local install, the layer export and the cache save.
+FETCH_BUDGET = 1800
 BUILD_ALLOWANCE = 750
 # Time the Linux job needs after the image step: staging (45 s measured),
 # the gate (37 s measured), the cache and artifact uploads, with margin.
 REST_ALLOWANCE_MINUTES = 30
-
-
-def ladder_worst_case():
-    """Seconds the ci/Containerfile fetch ladder can take before it gives up."""
-    import re
-    retry = (ROOT / 'ci/apt-retry').read_text()
-    delay = int(re.search(r'delay=\$\{APT_RETRY_DELAY:-(\d+)\}', retry).group(1))
-    recipe = (ROOT / 'ci/Containerfile').read_text()
-    wrapped = re.findall(r'apt-retry (\d+) timeout --kill-after=(\d+) (\d+) apt-get', recipe)
-    total = 0
-    for attempts, kill, limit in wrapped:
-        n = int(attempts)
-        total += n * (int(limit) + int(kill)) + delay * n * (n - 1) // 2
-    return total, wrapped, recipe
 
 
 def minutes(lines, start, stop):
@@ -113,26 +102,24 @@ def minutes(lines, start, stop):
     return None
 
 
-class FetchBudget(unittest.TestCase):
-    def test_every_fetch_is_bounded(self):
-        total, wrapped, recipe = ladder_worst_case()
-        self.assertEqual(len(wrapped), 3, 'update, package fetch and pinned-package download are each bounded')
-        bare = recipe.count('apt-get') - len(wrapped)
-        self.assertEqual(bare, 1, 'only the offline install runs apt-get unbounded')
-        self.assertIn('install --no-download', recipe)
+def step_minutes(lines, needle):
+    run = next(i for i, l in enumerate(lines) if needle in l)
+    start = max(i for i in range(run) if lines[i].startswith('      - '))
+    return minutes(lines, start, run + 1)
 
-    def test_step_budget_covers_the_ladder(self):
-        total, _, _ = ladder_worst_case()
+
+class FetchBudget(unittest.TestCase):
+    def test_the_job_covers_the_fetch_and_the_build(self):
         lines = (ROOT / '.github/workflows/ci.yml').read_text().splitlines()
-        run = next(i for i, l in enumerate(lines) if 'python3 -I ci/oracle-image' in l)
-        start = max(i for i in range(run) if lines[i].startswith('      - '))
-        step = minutes(lines, start, run + 1)
-        self.assertIsNotNone(step, 'the image step has its own timeout-minutes')
-        self.assertGreaterEqual(step * 60, total + BUILD_ALLOWANCE,
-                                'the image step outlasts the ladder, so the ladder ends by its fetch failure')
+        fetch = step_minutes(lines, 'ci/oracle-inputs fetch')
+        image = step_minutes(lines, 'python3 -I ci/oracle-image --cache')
+        self.assertIsNotNone(fetch, 'the inputs fetch step has its own timeout-minutes')
+        self.assertIsNotNone(image, 'the image step has its own timeout-minutes')
+        self.assertGreaterEqual(fetch * 60, FETCH_BUDGET + 120, 'the fetch step outlasts the fetch budget')
+        self.assertGreaterEqual(image * 60, BUILD_ALLOWANCE, 'the image step covers an offline build')
         job = next(i for i, l in enumerate(lines) if l == '  linux:')
         steps = next(i for i in range(job, len(lines)) if lines[i] == '    steps:')
-        self.assertGreaterEqual(minutes(lines, job, steps), step + REST_ALLOWANCE_MINUTES)
+        self.assertGreaterEqual(minutes(lines, job, steps), fetch + image + REST_ALLOWANCE_MINUTES)
 
 
 if __name__ == '__main__':
