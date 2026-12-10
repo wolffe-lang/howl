@@ -1,11 +1,50 @@
 #!/usr/bin/env python3
 """Retry waits by the wall clock. Each retry row with `gaps` must show every
-gap between its requests within [nominal, nominal + 0.1 s]; tools/oracle
-compares the same rows' bytes. On Linux the pinned oracle runs them first."""
+gap between its requests within the band `within` gives for this host;
+tools/oracle compares the same rows' bytes. On Linux the pinned oracle runs
+them first.
+
+Before any row, a self-test holds the bands to readings: the gaps hosted
+runners recorded for a correct howl must pass on their own host, and the
+gaps a wrong retry would show must fail. `--self-test` runs only that."""
 import importlib.util,pathlib,sys,tempfile,time
 root=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
-BAND=0.1
+HOST='darwin' if sys.platform=='darwin' else 'linux'
+def slack(n,host):
+ """How far past its nominal n seconds a gap may run on host."""
+ return 0.1
+def within(g,n,host=HOST):
+ """A gap g seconds against its nominal n: never early, and at most slack(n, host) over."""
+ return n<=g<=n+slack(n,host)
+# Gaps hosted runners recorded for a correct howl (run id/attempt). macOS: the readings
+# that crossed nominal + 0.1 s; Linux: its largest readings at each nominal.
+MACOS=[('retry-warn-f',1,1.155,'47184870904/1'),('retry-warn-empty-all',1,1.115,'47184870904/1'),
+ ('retry-warn-truncated-all',1,1.144,'47184870904/1'),('retry-warn-404-all-f',1,1.103,'47184870904/1'),
+ ('retry-warn-delay-half',0.5,0.628,'47184870904/1'),('retry-warn-503',1,1.127,'47526180615/1'),
+ ('retry-warn-503',2,2.161,'47526180615/1'),('retry-warn-f',1,1.143,'47526180615/1'),
+ ('retry-warn-404-all-f',1,1.117,'47526180615/1'),('retry-warn-retry-after',2,2.155,'47526180615/1'),
+ ('retry-backoff-maxtime',1,1.114,'47526180615/1'),('retry-warn-truncated-all',1,1.151,'48468618220/1'),
+ ('retry-warn-503',1,1.105,'48468618220/2'),
+ ('retry-warn-f',1,1.122,'48468618220/2'),('retry-warn-empty-all',1,1.118,'48468618220/2'),
+ ('retry-warn-delay-half',0.5,0.612,'48468618220/2')]
+LINUX=[('retry-warn-delay-half',0.5,0.501,'max of 9'),('retry-warn-f',1,1.002,'max of 54'),('retry-warn-503',2,2.003,'max of 18')]
+# Gaps a wrong retry shows: on no host may they pass. The second list is the
+# waits only Linux's band can see.
+WRONG=[(what,n,g) for n in (0.5,1,2) for what,g in (('no wait',0.002),('waits short',n-0.010),('waits double',2*n),
+ ('waits double, woken late',2*n+0.161))]
+WRONG_ON_LINUX=[('waits 1.2x',n,1.2*n) for n in (1,2)]+[('waits 1.4x',n,1.4*n) for n in (0.5,1,2)]
+def selftest():
+ bad=['macos %s %s %.3f/%s'%(run,row,g,n) for row,n,g,run in MACOS if not within(g,n,'darwin')]
+ bad+=['macos-on-linux %s %s %.3f/%s'%(run,row,g,n) for row,n,g,run in MACOS if within(g,n,'linux')]
+ bad+=['linux %s %.3f/%s'%(row,g,n) for row,n,g,run in LINUX if not within(g,n,'linux')]
+ bad+=['wrong %s %.3f/%s on %s'%(what,g,n,h) for what,n,g in WRONG for h in ('linux','darwin') if within(g,n,h)]
+ bad+=['wrong-on-linux %s %.3f/%s'%(what,g,n) for what,n,g in WRONG_ON_LINUX if within(g,n,'linux')]
+ for b in bad:print('FAIL retry-timing-selftest '+b,flush=True)
+ if not bad:print('PASS retry-timing-selftest macos=%d linux=%d wrong=%d wrong-on-linux=%d'%(len(MACOS),len(LINUX),len(WRONG),len(WRONG_ON_LINUX)),flush=True)
+ return not bad
+if not selftest():raise SystemExit(1)
+if sys.argv[1:]==['--self-test']:raise SystemExit(0)
 class Timed(f.Server):
  """The fixture server, noting when each request's head has arrived."""
  times=[]
@@ -21,7 +60,7 @@ for name,exe in [('oracle',oracle),('howl',binary)]:
   Timed.times=[]
   with tempfile.TemporaryDirectory(prefix='timing-',dir=root/'target') as d:f.execute(exe,row,pathlib.Path(d))
   gaps=[b-a for a,b in zip(Timed.times,Timed.times[1:])]
-  good=len(gaps)==len(row['gaps']) and all(n<=g<=n+BAND for g,n in zip(gaps,row['gaps']))
+  good=len(gaps)==len(row['gaps']) and all(within(g,n) for g,n in zip(gaps,row['gaps']))
   label=name+'-'+row['name']
   print(('PASS ' if good else 'FAIL ')+label+' gaps='+','.join('%.3f'%g for g in gaps),flush=True)
   if not good:failed.append(label)
