@@ -49,7 +49,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/oracle-image
-          key: howl-ci-image-${{ hashFiles('ci/Containerfile', 'ci/oracle-inputs.lock', 'ci/oracle-image') }}
+          key: howl-ci-image-${{ hashFiles('ci/Containerfile', 'ci/oracle-image') }}
       # Only a build needs the inputs: every .deb the image installs, by the lock's
       # digest, from this cache or else the archive's pool, Launchpad's librarian or
       # the snapshot archive, bounded at 30 minutes (exit 75 when no source gives a
