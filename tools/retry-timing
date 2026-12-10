@@ -12,10 +12,26 @@ root=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 HOST='darwin' if sys.platform=='darwin' else 'linux'
 def slack(n,host):
- """How far past its nominal n seconds a gap may run on host."""
- return 0.1
+ """How far past its nominal n seconds a gap may run on host.
+
+ Linux: 0.1 s. In 162 hosted readings Linux never ran more than 0.003 s over, so
+ this band bounds the wait itself: a retry that waits 1.2 or 1.4 times too long
+ fails here (at 0.5 s the band's edge is exactly 1.2 times, so there 1.4 times).
+
+ macOS: min(n/2, 0.4 s). Hosted macOS runners wake a sleeper late, and by about
+ the same amount at every nominal: in 81 readings the excess reached 0.128 s at
+ 0.5 s, 0.155 s at 1 s and 0.161 s at 2 s, on heads that did not touch the retry
+ path, while Linux passed the same rows. A fixed slack matches that cause; the
+ half-nominal cap keeps a doubled wait out at 0.5 s. So on macOS the band proves
+ only that a retry is not short and not doubled: a 1.2 times wait at 1 s passes
+ there, and that is accepted, because the Linux leg is the one that bounds the
+ wait."""
+ return min(n/2,0.4) if host=='darwin' else 0.1
 def within(g,n,host=HOST):
- """A gap g seconds against its nominal n: never early, and at most slack(n, host) over."""
+ """A gap g seconds against its nominal n: never early, and at most slack(n, host)
+ over. Never early on any host: the fixture server notes a request's time before
+ it answers, and the retry cannot leave before that answer, so a gap under n is a
+ wait that was too short."""
  return n<=g<=n+slack(n,host)
 # Gaps hosted runners recorded for a correct howl (run id/attempt). macOS: the readings
 # that crossed nominal + 0.1 s; Linux: its largest readings at each nominal.
