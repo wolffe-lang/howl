@@ -32,7 +32,7 @@ jobs:
           tier=pr
           if [ "$EVENT" != pull_request ] || printf '%s' "$LABELS" | grep -Eq '(^|,)(full-matrix|release-matrix)(,|$)'; then tier=full; fi
           printf 'tier=%s\n' "$tier" >> "$GITHUB_OUTPUT"
-          printf 'tiers: event=%s action=%s label=%s labels=%s tier=%s linux=yes macos=%s\n' "$EVENT" "${ACTION:--}" "${LABEL:--}" "${LABELS:--}" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
+          printf 'tiers: event=%s tier=%s linux=yes macos=%s\n' "$EVENT" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
   linux:
     needs: plan
     runs-on: ubuntu-24.04
