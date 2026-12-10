@@ -19,15 +19,20 @@ jobs:
     outputs:
       tier: ${{ steps.plan.outputs.tier }}
     steps:
+      # The run API keeps no pull request event's action or labels: the plan's
+      # line does, '-' for an empty field. The `ci` label asks for the PR tier,
+      # which every pull request runs. Rows: ci/plan-test.py.
       - id: plan
         env:
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
         run: |
           tier=pr
           if [ "$EVENT" != pull_request ] || printf '%s' "$LABELS" | grep -Eq '(^|,)(full-matrix|release-matrix)(,|$)'; then tier=full; fi
           printf 'tier=%s\n' "$tier" >> "$GITHUB_OUTPUT"
-          printf 'tiers: event=%s tier=%s linux=yes macos=%s\n' "$EVENT" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
+          printf 'tiers: event=%s action=%s label=%s labels=%s tier=%s linux=yes macos=%s\n' "$EVENT" "${ACTION:--}" "${LABEL:--}" "${LABELS:--}" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
   linux:
     needs: plan
     runs-on: ubuntu-24.04
