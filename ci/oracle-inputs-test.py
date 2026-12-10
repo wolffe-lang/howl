@@ -283,6 +283,25 @@ class Repository(unittest.TestCase):
         self.assertTrue(step and int(step[1]) * 60 >= 1800 + 120, 'wiring-fetch-step-bounded')
         self.assertIn("'ci/oracle-inputs-test.py'", (ROOT / 'tools' / 'gate').read_text(), 'wiring-the-gate-runs-these-rows')
 
+    def test_fetched_inputs_are_not_public_text(self):
+        # The fetched .deb files under ci/inputs/ are build input, not text this repository publishes:
+        # tools/public-text skips them by the .gitignore rule, from the top, as git does.
+        with tempfile.TemporaryDirectory(prefix='howl-public-text.') as temp:
+            root = Path(temp)
+            (root / 'tools').mkdir()
+            shutil.copy2(ROOT / 'tools' / 'public-text', root / 'tools' / 'public-text')
+            shutil.copy2(ROOT / '.gitignore', root / '.gitignore')
+            (root / 'README.md').write_text('plain prose\n')
+            marker = b'Generated' + b' with a tool\n'
+            (root / 'ci' / 'inputs' / 'debs').mkdir(parents=True)
+            (root / 'ci' / 'inputs' / 'debs' / 'x_1.0-1_amd64.deb').write_bytes(b'!<arch>\n' + marker)
+            run = lambda: subprocess.run([sys.executable, '-I', str(root / 'tools' / 'public-text')],
+                                         capture_output=True, text=True)
+            p = run()
+            self.assertEqual(p.returncode, 0, 'public-text-skips-the-fetched-inputs: ' + p.stdout + p.stderr)
+            (root / 'ci' / 'stray.deb').write_bytes(marker)
+            self.assertNotEqual(run().returncode, 0, 'public-text-still-reads-the-rest-of-the-tree')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
