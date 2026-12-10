@@ -86,10 +86,13 @@
   launcher's inherited high-water mark.
 - `tools/public-text`: walks the tree, skipping `.gitignore`'s output, so it
   scans the same files in a checkout, an exported tree or a container without git.
-- `ci/apt-retry` retries each snapshot package fetch with growing pauses and
-  names a mirror that never answers as a fetch failure (exit 75);
-  `ci/oracle-image` restores the CI image from the cache or builds and saves it.
-  Their rows are `ci/apt-retry-test.py` and `ci/oracle-image-test.py`.
+- `ci/oracle-inputs` fetches every `.deb` the CI image installs, each by the size
+  and SHA512 `ci/oracle-inputs.lock` gives from Ubuntu's signed indexes, from the
+  Actions cache, the archive's pool, Launchpad's librarian or the snapshot, and
+  names a file no source gives as a fetch failure (exit 75);
+  `ci/oracle-image` restores the CI image from the cache or builds it with no
+  network and saves it. Their rows are `ci/oracle-inputs-test.py` and
+  `ci/oracle-image-test.py`.
 - `tools/gate`: named leaves with every exit visible; failed dependencies remain
   red, not successful skips. `ci/Containerfile` supplies oracle build tools;
   `.github/workflows/ci.yml` selects the Linux PR or full Linux/macOS tier.
