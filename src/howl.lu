@@ -580,7 +580,7 @@ fn one(
                 break
             }
             if !o.silent { options.warn(retry.notice(problem, next.wait_ms, o.retries - done)) }
-            time.sleep(time.millis(next.wait_ms))
+            time.sleep(time.millis(0))
             done += 1
             // Each attempt starts at the first URL, and a file is written afresh.
             http1.restart_sink(mut output)
