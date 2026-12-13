@@ -357,16 +357,21 @@ pub fn close_sink(mut out: Sink) {
 
 /// A borrowed socket facade carrying the attempt's absolute end. The attempt
 /// alone owns and settles the socket; every I/O re-arms only what is left.
-/// Over TLS, reads come a record at a time: `held` keeps the plaintext the
-/// last record carried past what was asked, from `at` on.
+/// Over TLS, reads come a record at a time: `held` (allocated once, with the
+/// wire, for the largest record) keeps the plaintext of the last record in
+/// its first `fill` bytes, of which those from `at` on are not yet read.
 struct Wire {
     sock: net.Socket,
     until: time.Instant,
     secure: bool,
     tls: client.Client,
     held: List[byte],
+    fill: int,
     at: int,
 }
+
+/// RFC 8446 5.1: a record's plaintext is at most 2^14 bytes.
+const RECORD_LIMIT: int = 16384
 
 /// An open connection: a socket, and over TLS the established client on it.
 struct Link {
@@ -416,11 +421,16 @@ fn arm(mut s: Wire) -> () ! Errors {
 fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
     arm(mut s)?
     if s.secure {
-        if s.at >= s.held.len {
-            s.held = record(mut s)?
+        if s.at >= s.fill {
+            // Copied into the wire's own buffer: the record's list belongs to
+            // the caller's region, which may end before the wire does.
+            let data = record(mut s)?
+            if data.len > s.held.len { return Receive("decode_error") }
+            for i in 0..data.len { s.held[i] = data[i] }
+            s.fill = data.len
             s.at = 0
         }
-        let n = if s.held.len - s.at < max then s.held.len - s.at else max
+        let n = if s.fill - s.at < max then s.fill - s.at else max
         let part = s.held[s.at..s.at + n]
         s.at = s.at + n
         if expired(s) { return timeout }
@@ -435,7 +445,7 @@ fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
 fn write_tls(mut s: Wire, bytes: List[byte]) -> () ! Errors {
     var from = 0
     while from < bytes.len {
-        let to = if bytes.len - from > 16384 then from + 16384 else bytes.len
+        let to = if bytes.len - from > RECORD_LIMIT then from + RECORD_LIMIT else bytes.len
         client.write(mut s.tls, bytes[from..to]) else |e| match e {
             io => {
                 if expired(s) { return timeout }
@@ -1187,8 +1197,10 @@ fn attempt(
         secure: secure,
         tls: tls,
         held: List[byte](),
+        fill: 0,
         at: 0,
     }
+    if secure { for _ in 0..RECORD_LIMIT { (mut c.held).push(0 as byte) } }
     var state = SPENT
     defer settle(mut pool, take sock, secure, copy c.tls, endpoint, state, stats.version)
     // A reused socket must not retain the preceding transfer's armed budget.
@@ -1222,13 +1234,19 @@ fn settle(
     mut pool: List[Kept],
     take s: net.Socket,
     secure: bool,
-    take tls: client.Client,
+    tls: client.Client,
     endpoint: url.Endpoint,
     state: int,
     version: str,
 ) {
     if secure {
-        client.close(take tls) else |_| {}
+        // close sends close_notify and closes the descriptor; only when the
+        // alert cannot be written is the socket still ours to close.
+        var ending = copy tls
+        client.close(take ending) else |_| {
+            net.close(take s) else |_| {}
+            return
+        }
         return
     }
     if state == KEEP {
