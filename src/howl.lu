@@ -2,6 +2,8 @@
 
 // Clean room: RFC 3986, RFC 9110/9112, curl's manual and black-box captures.
 use std.time
+use https
+use tls_policy
 use options
 use url
 use http1
@@ -10,6 +12,25 @@ use glob
 
 fn diagnostic(o: options.Options, code: int, text: str) {
     if !o.silent || o.show_error { eprint("{options.program()}: ({code}) {text}") }
+}
+
+/// A TLS failure's line from the approved stage-and-reason renderer, with its
+/// exit code. A view the renderer does not qualify (a word the bundled library
+/// raises from more than one stage) keeps the given generic code and label.
+fn tls_report(o: options.Options, f: tls_policy.FailureView, code: int, label: str) -> int {
+    let d = tls_policy.render(options.program(), f)
+    if !d.qualified {
+        diagnostic(o, code, "{label}: {f.word}")
+        return code
+    }
+    if !o.silent || o.show_error { eprint(d.text[0..d.text.len - 1]) }
+    d.code
+}
+
+/// A refused handshake: 60 for a certificate-path word, else 35.
+fn handshake_failure(o: options.Options, word: str) -> int {
+    let kind = if https.path_word(word) then tls_policy.kind_certificate() else tls_policy.kind_handshake()
+    tls_report(o, tls_policy.failure(kind, word), 35, "TLS handshake failed")
 }
 
 /// Lowercase hexadecimal without padding, as the measured chunk diagnostic prints it.
@@ -306,6 +327,15 @@ fn exchange(
             diagnostic(o, 56, "Too large response headers: {total} > 307200")
             code = 56
         },
+        Handshake(word) => { code = handshake_failure(o, word) },
+        Receive(word) => {
+            let f = tls_policy.failure(tls_policy.kind_receive(), word)
+            code = tls_report(o, f, 56, "TLS receive failed")
+        },
+        Untrusted(path) => {
+            diagnostic(o, 77, "error adding trust anchors from file: {path}")
+            code = 77
+        },
         _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
     }
     code
@@ -478,7 +508,7 @@ fn one(
             }
         }
         if upload != "" { address = url.upload_url(address, upload) }
-        url.parse(address) else |_| {
+        let parsed = url.parse(address) else |_| {
             // Measured: a space (from a glob member) is a bad path; the write-out still runs.
             let why = if address.contains(" ") {
                 "Bad path"
@@ -490,6 +520,14 @@ fn one(
             none.urlnum = first + slot
             if o.writeout != "" { writeout(o.writeout, none, address, "") }
             return Outcome { code: 3, stop: true }
+        }
+        if parsed.secure && o.cacert == "" {
+            eprint("{options.program()}: not yet implemented: https without --cacert")
+            return Outcome { code: 2, stop: true }
+        }
+        if parsed.secure && https.ip_literal(parsed.host) {
+            eprint("{options.program()}: not yet implemented: an IP address as an https host")
+            return Outcome { code: 2, stop: true }
         }
         let file = output_for(o, address, slot, g, at)
         let named = file != "" && file != "-"
