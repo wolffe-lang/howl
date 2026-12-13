@@ -1,0 +1,105 @@
+use std.base64
+use std.fs
+use std.time
+use std.x.tls.cert
+// The inputs the bundled TLS client takes from its caller: trust anchors as
+// concatenated DER, the UTC time to judge the chain at, and fresh entropy.
+// docs/HTTPS.md is the contract; RFC 7468 is the PEM text form.
+
+/// A --cacert file with no usable certificate, as curl's exit 77 names it.
+pub error Trust = {
+    unusable,
+}
+
+/// True for a host the bundled library cannot check: an IPv4 or IPv6 literal.
+pub fn ip_literal(host: str) -> bool {
+    if host.contains(":") { return true }
+    if host == "" { return false }
+    for b in host.bytes() {
+        if !(b == 46 as byte || b >= 48 as byte && b <= 57 as byte) { return false }
+    }
+    true
+}
+
+fn spaced(b: byte) -> bool { b == 10 as byte || b == 13 as byte || b == 32 as byte || b == 9 as byte }
+
+/// Every CERTIFICATE block of PEM text, decoded and concatenated. Blocks of
+/// other labels are skipped; a certificate block that does not decode, or no
+/// certificate block at all, is unusable.
+pub fn anchors_of(text: str) -> List[byte] ! Trust {
+    let begin = "-----BEGIN CERTIFICATE-----"
+    let end = "-----END CERTIFICATE-----"
+    var out = List[byte]()
+    var rest = copy text
+    var found = 0
+    loop {
+        let at = rest.find(begin) else { break }
+        let body_at = at + begin.len
+        let close = rest[body_at..].find(end) else { return unusable }
+        var body = ""
+        for b in rest[body_at..body_at + close].bytes() {
+            if !spaced(b) { body = "{body}{(b as int) as char}" }
+        }
+        let der = base64.decode(body) else |_| { return unusable }
+        if der.len < 2 || der[0] != 48 as byte { return unusable }
+        for b in der { (mut out).push(b) }
+        found += 1
+        rest = copy rest[body_at + close + end.len..]
+    }
+    if found == 0 { return unusable }
+    out
+}
+
+/// The anchors of a --cacert file.
+pub fn anchors(path: str) -> List[byte] ! Trust {
+    let text = fs.read_text(path) else |_| { return unusable }
+    anchors_of(text)?
+}
+
+fn digits(s: str) -> int {
+    var n = 0
+    for b in s.bytes() { n = n * 10 + b as int - 48 }
+    n
+}
+
+/// The compact UTC time the chain is judged at, from an ISO 8601 instant
+/// `YYYY-MM-DDTHH:MM:SS…`.
+pub fn timestamp_of(iso: str) -> int {
+    cert.timestamp(
+        digits(iso[0..4]),
+        digits(iso[5..7]),
+        digits(iso[8..10]),
+        digits(iso[11..13]),
+        digits(iso[14..16]),
+        digits(iso[17..19]),
+    )
+}
+
+/// The current UTC time for chain validation.
+pub fn now() -> int { timestamp_of(time.unix_iso8601()) }
+
+/// `n` bytes from the system's random device: the ClientHello random and the
+/// X25519 private scalar are the caller's to supply.
+pub fn entropy(n: int) -> List[byte] ! {io} {
+    var f = fs.open("/dev/urandom") else |_| { return io }
+    var out = List[byte]()
+    while out.len < n {
+        let chunk = fs.read_chunk(mut f, n - out.len) else |_| {
+            fs.close(take f) else |_| {}
+            return io
+        }
+        for b in chunk { (mut out).push(b) }
+    }
+    fs.close(take f) else |_| {}
+    out
+}
+
+/// The certificate-path words the bundled library raises from path
+/// validation alone; curl's class for those is 60. Others are 35.
+pub fn path_word(word: str) -> bool {
+    match word {
+        "issuer_mismatch" | "name_mismatch" | "expired" | "not_yet_valid" | "not_ca" | "unknown_critical" | "bad_usage" | "name_constraints" =>
+            true,
+        _ => false,
+    }
+}

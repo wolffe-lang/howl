@@ -1,0 +1,33 @@
+use https
+
+fn refused(text: str) -> bool {
+    var no = false
+    let _a = https.anchors_of(text) else |_| {
+        no = true
+        List[byte]()
+    }
+    no
+}
+
+fn main() -> () ! https.Trust {
+    // SEQUENCE { INTEGER 1 } stands in for a certificate's DER.
+    let one = https.anchors_of("x\n-----BEGIN CERTIFICATE-----\nMAMC\r\nAQE=\n-----END CERTIFICATE-----\n")?
+    assert(one.len == 5 && one[0] == 48 as byte && one[4] == 1 as byte)
+    let block = "-----BEGIN CERTIFICATE-----\nMAMCAQE=\n-----END CERTIFICATE-----\n"
+    let key = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+    let two = https.anchors_of("{block}{key}{block}")?
+    assert(two.len == 10)
+    assert(refused(""))
+    assert(refused("not a certificate\n"))
+    assert(refused(key))
+    assert(refused("-----BEGIN CERTIFICATE-----\nMAMC*QE=\n-----END CERTIFICATE-----\n"))
+    assert(refused("-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n"))
+    assert(refused("-----BEGIN CERTIFICATE-----\nMAMCAQE=\n"))
+    assert(https.ip_literal("127.0.0.1") && https.ip_literal("::1") && https.ip_literal("1"))
+    assert(!https.ip_literal("localhost") && !https.ip_literal("1.example") && !https.ip_literal(""))
+    assert(https.timestamp_of("2026-12-13T21:05:09.123Z") == 20261213210509)
+    assert(https.path_word("expired") && https.path_word("name_mismatch") && https.path_word("issuer_mismatch"))
+    assert(!https.path_word("bad_signature") && !https.path_word("der") && !https.path_word("closed"))
+    let random = https.entropy(64) else List[byte]()
+    assert(random.len == 64)
+}
