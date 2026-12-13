@@ -430,7 +430,7 @@ fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
             s.fill = data.len
             s.at = 0
         }
-        let n = if s.fill - s.at < max then s.fill - s.at else max
+        let n = s.fill - s.at
         let part = s.held[s.at..s.at + n]
         s.at = s.at + n
         if expired(s) { return timeout }
