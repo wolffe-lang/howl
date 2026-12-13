@@ -79,6 +79,11 @@ failed: REASON` and a failed write `NAME: (55) TLS send failed: REASON`.
 - A close-delimited body over TLS ends at the server's close_notify or at a
   bare end of stream alike; the bundled library does not tell them apart, so
   curl's exit 56 for a stream cut without close_notify is not matched.
+- A certificate with more than one fault: the bundled library checks the
+  leaf's name before it builds the path, so a leaf that is both for the wrong
+  host and expired (or from an unknown issuer) is reported as `name_mismatch`,
+  where curl reports the path fault first.
+- `%{scheme}` and its spellings still print `http` for an https URL.
 - `--connect-timeout` bounds the TCP dial only; `-m` bounds the handshake as
   part of the attempt.
 - TLS 1.2, other suites and groups, HelloRetryRequest, session resumption, and
