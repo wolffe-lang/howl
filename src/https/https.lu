@@ -104,7 +104,7 @@ pub fn entropy(n: int) -> List[byte] ! {io} {
 /// validation alone; curl's class for those is 60. Others are 35.
 pub fn path_word(word: str) -> bool {
     match word {
-        "issuer_mismatch" | "name_mismatch" | "expired" | "not_yet_valid" | "not_ca" | "unknown_critical" | "bad_usage" | "name_constraints" =>
+        "issuer_mismatch" | "name_mismatch" | "not_yet_valid" | "not_ca" | "unknown_critical" | "bad_usage" | "name_constraints" =>
             true,
         _ => false,
     }
