@@ -1,5 +1,5 @@
 Not yet implemented; these are not passing or skipped agreement cases.
-TLS and its trust/profile options; HTTP/2; compression; -T . (refused by name);
+TLS options other than --cacert, and the HTTPS limits docs/HTTPS.md lists; HTTP/2; compression; -T . (refused by name);
 https redirect targets and credentials in a redirect target (each refused by
 name); authentication, cookies, proxies and IPv6;
 the options not in the option table (each refused by name); parallel transfers.

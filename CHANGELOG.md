@@ -2,6 +2,13 @@
 
 ## Unreleased — 2026-12-03
 
+- Fetch `https://` URLs over TLS 1.3 with the bundled standard library's
+  client, trusting only `--cacert`. A refused certificate exits as the
+  reference does (60 for an unknown issuer, a wrong host, an expired or a
+  not-yet-valid leaf; 77 for an unusable bundle) with a one-line stage and
+  reason. HTTPS without `--cacert`, or with an IP host, is refused by name.
+  docs/HTTPS.md is the contract and tools/https-test its rows.
+
 - Add internal TLS identity/root-source/cache plans and twelve reference
   projections. Preserve provenance, distinguish unread from malformed bundles,
   and leave unmeasured transitions unqualified. No TLS or routing flag is enabled.
