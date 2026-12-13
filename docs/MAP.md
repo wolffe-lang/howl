@@ -68,6 +68,8 @@
   macOS; `tools/capture-check` holds them equal to a fresh Linux capture.
 - `tools/policy-test`, `tools/parser-test`: separate exact oracle/policy outputs
   for published differences; they do not weaken ordinary byte comparisons.
+- `tools/https-test`, `docs/HTTPS.md`: the first HTTPS slice's rows against a local TLS 1.3 server and a
+  fresh test PKI, with the pinned curl on the same server where it exists.
 - `tools/tls-policy-test`, `tests/tls/`: immutable projections of three oracle
   successes, independent argv/data integrity guards and separate pure-process
   refusal pairs. Exercises invocation names/streams and unchanged real CLI
