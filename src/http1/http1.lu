@@ -1,7 +1,9 @@
 use std.net
 use std.time
+use std.x.tls.client
 // RFC 9110/9112 framing; curl manual and recorded black-box cases.
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
+use https
 use options
 use url
 
@@ -40,6 +42,12 @@ pub error Errors = {
     TrailerLong,
     /// The header lines so far, past BLOCK_LIMIT bytes: exit 56.
     LargeHeaders(int),
+    /// The TLS handshake refused the peer; the bundled library's word.
+    Handshake(str),
+    /// A protected record after the handshake failed; the library's word.
+    Receive(str),
+    /// A --cacert file with no usable certificate (curl's 77).
+    Untrusted(str),
 }
 
 /// Measured limits: a status or field line of 102,400 bytes or more with its
@@ -349,9 +357,51 @@ pub fn close_sink(mut out: Sink) {
 
 /// A borrowed socket facade carrying the attempt's absolute end. The attempt
 /// alone owns and settles the socket; every I/O re-arms only what is left.
+/// Over TLS, reads come a record at a time: `held` keeps the plaintext the
+/// last record carried past what was asked, from `at` on.
 struct Wire {
     sock: net.Socket,
     until: time.Instant,
+    secure: bool,
+    tls: client.Client,
+    held: List[byte],
+    at: int,
+}
+
+/// An open connection: a socket, and over TLS the established client on it.
+struct Link {
+    sock: net.Socket,
+    secure: bool,
+    tls: client.Client,
+}
+
+/// The client a cleartext link carries and never uses (fd -1, no keys).
+fn plain() -> client.Client {
+    client.Client {
+        fd: -1,
+        write_key: List[byte](),
+        write_iv: List[byte](),
+        write_seq: 0,
+        read_key: List[byte](),
+        read_iv: List[byte](),
+        read_seq: 0,
+    }
+}
+
+/// The plaintext of the next TLS application record with content.
+fn record(mut s: Wire) -> List[byte] ! Errors {
+    loop {
+        let data = client.read(mut s.tls) else |e| match e {
+            closed => { return closed },
+            timeout => { return timeout },
+            io => { return io },
+            bad_record_mac => { return Receive("bad_record_mac") },
+            decode_error => { return Receive("decode_error") },
+            unexpected_message => { return Receive("unexpected_message") },
+        }
+        if data.len > 0 { return data }
+    }
+    List[byte]()
 }
 
 fn expired(s: Wire) -> bool { s.until.ms > 0 && time.is_expired(s.until) }
@@ -365,13 +415,49 @@ fn arm(mut s: Wire) -> () ! Errors {
 
 fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
     arm(mut s)?
+    if s.secure {
+        if s.at >= s.held.len {
+            s.held = record(mut s) else |e| {
+                if expired(s) { return timeout }
+                return e
+            }
+            s.at = 0
+        }
+        let n = if s.held.len - s.at < max then s.held.len - s.at else max
+        let part = s.held[s.at..s.at + n]
+        s.at = s.at + n
+        if expired(s) { return timeout }
+        return part
+    }
     let bytes = net.read_bytes(mut s.sock, max)?
     if expired(s) { return timeout }
     bytes
 }
 
+/// Seal `bytes` into records of at most 16384 plaintext bytes (RFC 8446 5.1).
+fn write_tls(mut s: Wire, bytes: List[byte]) -> () ! Errors {
+    var from = 0
+    while from < bytes.len {
+        let to = if bytes.len - from > 16384 then from + 16384 else bytes.len
+        client.write(mut s.tls, bytes[from..to]) else |e| match e {
+            io => {
+                if expired(s) { return timeout }
+                return io
+            },
+            closed => { return closed },
+            invalid => { return invalid },
+        }
+        from = to
+    }
+}
+
 fn write_bytes(mut s: Wire, bytes: List[byte]) -> () ! Errors {
     arm(mut s)?
+    if s.secure {
+        write_tls(mut s, bytes)?
+        if expired(s) { return timeout }
+        return
+    }
     net.write_bytes(mut s.sock, bytes) else |e| match e {
         io => {
             // A write's fired budget is io at this std pin. Once the -m end
@@ -913,8 +999,46 @@ fn idle(mut pool: List[Kept], host: str, port: int) -> int {
     -1
 }
 
-/// Open a new connection, counted for %{num_connects}.
-fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> net.Socket ! Errors {
+/// Open a new connection, counted for %{num_connects}; for https, shake TLS
+/// on it before anything is written (docs/HTTPS.md).
+fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> Link ! Errors {
+    if !endpoint.secure {
+        let sock = connect(endpoint, o, mut stats)?
+        return Link { sock: sock, secure: false, tls: plain() }
+    }
+    let roots = https.anchors(o.cacert) else |_| { return Untrusted(copy o.cacert) }
+    let seed = https.entropy(64) else |_| { return io }
+    var sock = connect(endpoint, o, mut stats)?
+    if stats.until.ms > 0 {
+        let left = time.as_millis(time.remaining(stats.until))
+        if left == 0 {
+            net.close(take sock) else |_| {}
+            return timeout
+        }
+        net.set_deadline(mut sock, left)?
+    }
+    let fd = sock.fd
+    // The legacy two-phase calls leave the descriptor open on a refusal.
+    let pending = client.begin(take sock, endpoint.host, roots, https.now(), seed[0..32], seed[32..64]) else |e| {
+        var dead = net.Socket { fd: fd }
+        net.close(take dead) else |_| {}
+        match e {
+            closed => { return Handshake("closed") },
+            io => { return Handshake("io") },
+        }
+    }
+    let attempted = client.complete(take pending)
+    let tls = client.named(attempted) else |Row(word)| {
+        var dead = net.Socket { fd: fd }
+        net.close(take dead) else |_| {}
+        if word == "timeout" { return timeout }
+        return Handshake(copy word)
+    }
+    Link { sock: net.Socket { fd: fd }, secure: true, tls: tls }
+}
+
+/// Dial TCP, counted for %{num_connects}.
+fn connect(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> net.Socket ! Errors {
     let began = time.now()
     // Measured: even after a redirect the dial's own budget is the smaller
     // configured limit, from its own start; reads keep the attempt's one end.
@@ -984,7 +1108,7 @@ pub fn transfer(
     if at >= 0 {
         let before = stats.uploaded
         let version = copy pool[at].version
-        let kept = unpool(mut pool, at)
+        let kept = Link { sock: unpool(mut pool, at), secure: false, tls: plain() }
         let gone = attempt(
             take kept,
             upload != "-",
@@ -1045,7 +1169,7 @@ pub fn transfer(
 /// kept for a later request or closed. True when the connection was found
 /// closed before any reply (only when `stale` allows it).
 fn attempt(
-    take s: net.Socket,
+    take s: Link,
     stale: bool,
     version: str,
     o: options.Options,
@@ -1059,9 +1183,16 @@ fn attempt(
     mut stats: Result,
     mut pool: List[Kept],
 ) -> bool ! Errors {
-    var c = Wire { sock: copy s, until: copy stats.until }
+    var c = Wire {
+        sock: copy s.sock,
+        until: copy stats.until,
+        secure: s.secure,
+        tls: copy s.tls,
+        held: List[byte](),
+        at: 0,
+    }
     var state = SPENT
-    defer settle(mut pool, take s, endpoint, state, stats.version)
+    defer settle(mut pool, take s, copy c.tls, endpoint, state, stats.version)
     // A reused socket must not retain the preceding transfer's armed budget.
     if stats.until.ms == 0 { net.set_deadline(mut c.sock, 0)? }
     var h = copy hop
@@ -1086,14 +1217,22 @@ fn attempt(
     state == STALE
 }
 
-/// Keep the connection for a later request, or close it.
+/// Keep the connection for a later request, or close it. A TLS connection is
+/// never kept yet: it ends with close_notify, sealed by the client `tls` as the
+/// exchange left it.
 fn settle(
     mut pool: List[Kept],
-    take s: net.Socket,
+    take link: Link,
+    tls: client.Client,
     endpoint: url.Endpoint,
     state: int,
     version: str,
 ) {
+    let s = copy link.sock
+    if link.secure {
+        client.close(take tls) else |_| {}
+        return
+    }
     if state == KEEP {
         (mut pool).push(
             copy Kept {
