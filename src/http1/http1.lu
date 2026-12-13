@@ -1028,7 +1028,7 @@ fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> Link !
     // The legacy two-phase calls leave the descriptor open on a refusal.
     let pending = client.begin(
         take sock,
-        endpoint.host,
+        endpoint.authority,
         roots,
         https.now(),
         seed[0..32],
