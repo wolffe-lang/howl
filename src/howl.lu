@@ -529,7 +529,7 @@ fn one(
             eprint("{options.program()}: not yet implemented: https without --cacert")
             return Outcome { code: 2, stop: true }
         }
-        if parsed.secure && https.ip_literal(parsed.host) {
+        if parsed.secure && https.ip_literal(parsed.target) {
             eprint("{options.program()}: not yet implemented: an IP address as an https host")
             return Outcome { code: 2, stop: true }
         }
