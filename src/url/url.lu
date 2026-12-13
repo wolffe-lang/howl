@@ -1,7 +1,8 @@
 // RFC 3986 sections 3 and 5.2.4; curl manual and black-box URL/name rows.
 // den bc1e1ff src/http/url.lu and redirect.lu are design references only.
 /// A cleartext endpoint with a normalized request target and Host authority.
-pub struct Endpoint { host: str, port: int, authority: str, target: str }
+/// `secure` is an https URL: TLS before the request, and 443 by default.
+pub struct Endpoint { host: str, port: int, authority: str, target: str, secure: bool }
 
 fn port_number(s: str) -> int ! {invalid} {
     if s == "" { return invalid }
@@ -54,15 +55,18 @@ pub fn normalize(path: str) -> str {
     if out == "" then "/" else out
 }
 
-/// Parse an ASCII HTTP endpoint. invalid rejects unsupported or malformed input;
-/// this first-light surface has neither user information nor IPv6. Never traps.
+/// Parse an ASCII http or https endpoint. invalid rejects unsupported or
+/// malformed input; there is neither user information nor IPv6. Never traps.
 pub fn parse(text: str) -> Endpoint ! {invalid} {
     if text == "" { return invalid }
     for b in text.bytes() { if b as int <= 32 || b as int > 126 { return invalid } }
     var whole = copy text
     if !whole.contains("://") { whole = "http://{whole}" }
     let scheme_end = whole.find("://") else { return invalid }
-    if whole[0..scheme_end].lower() != "http" { return invalid }
+    let scheme = whole[0..scheme_end].lower()
+    if scheme != "http" && scheme != "https" { return invalid }
+    let secure = scheme == "https"
+    let default_port = if secure then 443 else 80
     let rest = whole[scheme_end + 3..]
     var end = rest.len
     for i in 0..rest.len {
@@ -79,14 +83,14 @@ pub fn parse(text: str) -> Endpoint ! {invalid} {
     let colon = auth.find(":") else auth.len
     let host = auth[0..colon]
     if host == "" { return invalid }
-    let port = if colon < auth.len then port_number(auth[colon + 1..])? else 80
-    let authority = if port == 80 then copy given[0..colon] else "{given[0..colon]}:{port}"
+    let port = if colon < auth.len then port_number(auth[colon + 1..])? else default_port
+    let authority = if port == default_port then copy given[0..colon] else "{given[0..colon]}:{port}"
     let fragment = rest[end..].find("#") else rest.len - end
     let reference = rest[end..end + fragment]
     let query = reference.find("?") else reference.len
     let path = normalize(reference[0..query])
     let target = "{path}{reference[query..]}"
-    Endpoint { host: copy host, port: port, authority: authority, target: target }
+    Endpoint { host: copy host, port: port, authority: authority, target: target, secure: secure }
 }
 
 /// Select the URL filename without query, fragment, or percent decoding.

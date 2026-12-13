@@ -16,6 +16,13 @@ fn main() -> () ! {invalid} {
     assert(c.target == "/a%2fb?x=%20")
     let d = url.parse("http://127.0.0.1/a//b/../")?
     assert(d.target == "/a//")
+    let e = url.parse("HTTPS://Example.test/x")?
+    assert(e.secure && e.port == 443 && e.authority == "Example.test" && e.host == "example.test")
+    let f = url.parse("https://example.test:80/")?
+    assert(f.secure && f.port == 80 && f.authority == "example.test:80")
+    let g = url.parse("http://example.test:443/")?
+    assert(!g.secure && g.authority == "example.test:443")
+    assert(!b.secure)
     assert(url.remote_name("http://x/file.txt?q=2") == "file.txt")
     assert(url.remote_name("http://x/dir/") == "dir")
     assert(url.remote_name("http://x/") == "curl_response")
@@ -23,7 +30,7 @@ fn main() -> () ! {invalid} {
     var rejected = false
     let bad = url.parse("http://x:99999/") else |_| {
         rejected = true
-        url.Endpoint { host: "", port: 0, authority: "", target: "" }
+        url.Endpoint { host: "", port: 0, authority: "", target: "", secure: false }
     }
     assert(rejected)
     assert(bad.port == 0)
