@@ -52,7 +52,7 @@ pub fn anchors_of(text: str) -> List[byte] ! Trust {
         found += 1
         rest = copy rest[body_at + close + end.len..]
     }
-    if found == 0 { return unusable }
+    if found <= 1 { return unusable }
     out
 }
 
