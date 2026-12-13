@@ -34,7 +34,7 @@ CNF = """[req]
 distinguished_name = dn
 prompt = no
 [dn]
-CN = howl test root
+CN = {cn}
 [root_ext]
 basicConstraints = critical,CA:TRUE
 keyUsage = critical,keyCertSign,cRLSign
@@ -66,17 +66,26 @@ def run(*cmd, cwd):
         raise SystemExit('INFRA-NOT-RUN openssl: ' + ' '.join(cmd) + '\n' + p.stdout.decode(errors='replace'))
 
 
+def run_out(*cmd, cwd):
+    return subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+
+
 def make_pki(pki):
     """Two unrelated roots and four leaves; dates are fixed far from today."""
     pki.mkdir(mode=0o700)
     (pki / 'new').mkdir()
     (pki / 'index.txt').write_text('')
     (pki / 'serial').write_text('1000\n')
-    cnf = pki / 'ca.cnf'
-    cnf.write_text(CNF.format(pki=pki))
+    # Each subject comes from its own config: LibreSSL's req keeps a prompt=no
+    # config's name over -subj, which once gave both roots one subject.
+    def config(cn):
+        path = pki / (cn.replace(' ', '-') + '.cnf')
+        path.write_text(CNF.format(pki=pki, cn=cn))
+        return path
+    cnf = config('howl test root')
     for r in ('root', 'other'):
         run(OPENSSL, 'ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', f'{r}.key', cwd=pki)
-        run(OPENSSL, 'req', '-config', str(cnf), '-new', '-x509', '-key', f'{r}.key', '-out', f'{r}.pem',
+        run(OPENSSL, 'req', '-config', str(config(f'howl test {r}')), '-new', '-x509', '-key', f'{r}.key', '-out', f'{r}.pem',
             '-days', '3650', '-sha256', '-extensions', 'root_ext', '-subj', f'/CN=howl test {r}', cwd=pki)
     leaves = {
         'good': ('localhost', None),
@@ -86,7 +95,7 @@ def make_pki(pki):
     }
     for leaf, (name, window) in leaves.items():
         run(OPENSSL, 'ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', f'{leaf}.key', cwd=pki)
-        run(OPENSSL, 'req', '-config', str(cnf), '-new', '-key', f'{leaf}.key', '-out', f'{leaf}.csr',
+        run(OPENSSL, 'req', '-config', str(config(name)), '-new', '-key', f'{leaf}.key', '-out', f'{leaf}.csr',
             '-subj', f'/CN={name}', cwd=pki)
         (pki / f'{leaf}.ext').write_text(EXT.format(name=name))
         dates = ['-startdate', window[0], '-enddate', window[1]] if window else ['-days', '3650']
@@ -94,6 +103,9 @@ def make_pki(pki):
             '-in', f'{leaf}.csr', '-out', f'{leaf}.pem', '-notext', '-extfile', f'{leaf}.ext', '-extensions', 'leaf',
             *dates, cwd=pki)
     (pki / 'garbage.pem').write_bytes(b'not a certificate\n')
+    subjects = {run_out(OPENSSL, 'x509', '-noout', '-subject', '-in', f'{c}.pem', cwd=pki) for c in ('root', 'other')}
+    if len(subjects) != 2:
+        raise SystemExit('INFRA-NOT-RUN the two roots share a subject: ' + repr(subjects))
 
 
 class Server:
