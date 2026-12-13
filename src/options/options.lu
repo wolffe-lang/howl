@@ -1,3 +1,4 @@
+use std.fs
 // curl's documented option grammar; first-light flags only.
 
 /// The first-light transfer controls; later milestones are explicit refusals.
@@ -79,6 +80,8 @@ pub struct Options {
     remote_header: bool,
     /// --output-dir: joined with "/" to the -o, -O or -J name; empty for none.
     output_dir: str,
+    /// --cacert: the PEM file of trust anchors for https (docs/HTTPS.md).
+    cacert: str,
     /// --create-dirs: make the missing directories of the output and -D paths.
     create_dirs: bool,
     /// --fail-early: stop at the first URL that fails.
@@ -192,6 +195,7 @@ fn fresh() -> Options {
         range: "",
         remote_header: false,
         output_dir: "",
+        cacert: "",
         create_dirs: false,
         fail_early: false,
         globoff: false,
@@ -679,6 +683,7 @@ pub fn table() -> List[Spec] {
         spec("no-remote-name-all", "no-remote-name-all", "", false),
         spec("remote-header-name", "remote-header-name", "J", false),
         spec("output-dir", "output-dir", "", true),
+        spec("cacert", "cacert", "", true),
         spec("create-dirs", "create-dirs", "", false),
         spec("dump-header", "dump-header", "D", true),
         spec("write-out", "write-out", "w", true),
@@ -773,6 +778,15 @@ fn apply_value(mut o: Options, key: str, spell: str, value: str) {
         o.referer = if o.auto_referer then copy value[0..value.len - 5] else copy value
     } else if key == "continue-at" || key == "range" {
         resume_or_range(mut o, key, spell, value)
+    } else if key == "cacert" {
+        // Measured: a file that does not exist is refused while reading options.
+        if !fs.exists(value) {
+            o.note = "The file '{value}' provided to --cacert does not exist"
+            o.problem = "option {spell}: is badly used here"
+            o.hint = true
+            return
+        }
+        o.cacert = copy value
     } else if key == "output-dir" {
         if value == "" {
             o.problem = "option {spell}: blank argument where content is expected"
