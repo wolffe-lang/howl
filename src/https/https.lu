@@ -21,11 +21,9 @@ pub fn ip_literal(host: str) -> bool {
     true
 }
 
-fn spaced(b: byte) -> bool { b == 10 as byte || b == 13 as byte || b == 32 as byte || b == 9 as byte }
-
 /// Every CERTIFICATE block of PEM text, decoded and concatenated. Blocks of
-/// other labels are skipped; a certificate block that does not decode, or no
-/// certificate block at all, is unusable.
+/// other labels are skipped; a certificate block that does not decode line by
+/// line, or no certificate block at all, is unusable.
 pub fn anchors_of(text: str) -> List[byte] ! Trust {
     let begin = "-----BEGIN CERTIFICATE-----"
     let end = "-----END CERTIFICATE-----"
@@ -36,11 +34,20 @@ pub fn anchors_of(text: str) -> List[byte] ! Trust {
         let at = rest.find(begin) else { break }
         let body_at = at + begin.len
         let close = rest[body_at..].find(end) else { return unusable }
-        var body = ""
-        for b in rest[body_at..body_at + close].bytes() {
-            if !spaced(b) { body = "{body}{(b as int) as char}" }
+        // Line by line: each PEM line holds whole base64 groups.
+        var body = copy rest[body_at..body_at + close]
+        var der = List[byte]()
+        loop {
+            let nl = body.find("\n") else body.len
+            var line = copy body[0..nl]
+            if line.ends_with("\r") { line = copy line[0..line.len - 1] }
+            if line.len > 0 {
+                let part = base64.decode(line) else |_| { return unusable }
+                for b in part { (mut der).push(b) }
+            }
+            if nl >= body.len { break }
+            body = copy body[nl + 1..]
         }
-        let der = base64.decode(body) else |_| { return unusable }
         if der.len < 2 || der[0] != 48 as byte { return unusable }
         for b in der { (mut out).push(b) }
         found += 1

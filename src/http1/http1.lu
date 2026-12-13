@@ -417,10 +417,7 @@ fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
     arm(mut s)?
     if s.secure {
         if s.at >= s.held.len {
-            s.held = record(mut s) else |e| {
-                if expired(s) { return timeout }
-                return e
-            }
+            s.held = record(mut s)?
             s.at = 0
         }
         let n = if s.held.len - s.at < max then s.held.len - s.at else max
@@ -1183,16 +1180,17 @@ fn attempt(
     mut stats: Result,
     mut pool: List[Kept],
 ) -> bool ! Errors {
+    let Link { sock, secure, tls } = s
     var c = Wire {
-        sock: copy s.sock,
+        sock: copy sock,
         until: copy stats.until,
-        secure: s.secure,
-        tls: copy s.tls,
+        secure: secure,
+        tls: tls,
         held: List[byte](),
         at: 0,
     }
     var state = SPENT
-    defer settle(mut pool, take s, copy c.tls, endpoint, state, stats.version)
+    defer settle(mut pool, take sock, secure, copy c.tls, endpoint, state, stats.version)
     // A reused socket must not retain the preceding transfer's armed budget.
     if stats.until.ms == 0 { net.set_deadline(mut c.sock, 0)? }
     var h = copy hop
@@ -1222,14 +1220,14 @@ fn attempt(
 /// exchange left it.
 fn settle(
     mut pool: List[Kept],
-    take link: Link,
-    tls: client.Client,
+    take s: net.Socket,
+    secure: bool,
+    take tls: client.Client,
     endpoint: url.Endpoint,
     state: int,
     version: str,
 ) {
-    let s = copy link.sock
-    if link.secure {
+    if secure {
         client.close(take tls) else |_| {}
         return
     }
