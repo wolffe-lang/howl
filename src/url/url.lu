@@ -84,7 +84,11 @@ pub fn parse(text: str) -> Endpoint ! {invalid} {
     let host = auth[0..colon]
     if host == "" { return invalid }
     let port = if colon < auth.len then port_number(auth[colon + 1..])? else default_port
-    let authority = if port == default_port then copy given[0..colon] else "{given[0..colon]}:{port}"
+    let authority = if port == default_port {
+        copy given[0..colon]
+    } else {
+        "{given[0..colon]}:{port}"
+    }
     let fragment = rest[end..].find("#") else rest.len - end
     let reference = rest[end..end + fragment]
     let query = reference.find("?") else reference.len

@@ -1026,7 +1026,14 @@ fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> Link !
     }
     let fd = sock.fd
     // The legacy two-phase calls leave the descriptor open on a refusal.
-    let pending = client.begin(take sock, endpoint.host, roots, https.now(), seed[0..32], seed[32..64]) else |e| {
+    let pending = client.begin(
+        take sock,
+        endpoint.host,
+        roots,
+        https.now(),
+        seed[0..32],
+        seed[32..64],
+    ) else |e| {
         var dead = net.Socket { fd: fd }
         net.close(take dead) else |_| {}
         match e {

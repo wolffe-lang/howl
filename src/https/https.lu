@@ -2,14 +2,13 @@ use std.base64
 use std.fs
 use std.time
 use std.x.tls.cert
+
 // The inputs the bundled TLS client takes from its caller: trust anchors as
 // concatenated DER, the UTC time to judge the chain at, and fresh entropy.
 // docs/HTTPS.md is the contract; RFC 7468 is the PEM text form.
 
 /// A --cacert file with no usable certificate, as curl's exit 77 names it.
-pub error Trust = {
-    unusable,
-}
+pub error Trust = {unusable}
 
 /// True for a host the bundled library cannot check: an IPv4 or IPv6 literal.
 pub fn ip_literal(host: str) -> bool {

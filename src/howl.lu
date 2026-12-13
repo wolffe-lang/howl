@@ -29,7 +29,11 @@ fn tls_report(o: options.Options, f: tls_policy.FailureView, code: int, label: s
 
 /// A refused handshake: 60 for a certificate-path word, else 35.
 fn handshake_failure(o: options.Options, word: str) -> int {
-    let kind = if https.path_word(word) then tls_policy.kind_certificate() else tls_policy.kind_handshake()
+    let kind = if https.path_word(word) {
+        tls_policy.kind_certificate()
+    } else {
+        tls_policy.kind_handshake()
+    }
     tls_report(o, tls_policy.failure(kind, word), 35, "TLS handshake failed")
 }
 
