@@ -996,7 +996,7 @@ pub fn close_all(mut pool: List[Kept]) {
 fn idle(mut pool: List[Kept], endpoint: url.Endpoint) -> int {
     var i = 0
     while i < pool.len {
-        let same = pool[i].secure == endpoint.secure
+        let same = endpoint.secure || !pool[i].secure
         if same && pool[i].host == endpoint.host && pool[i].port == endpoint.port {
             var set = List[int]()
             (mut set).push(pool[i].sock.fd)
