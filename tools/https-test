@@ -6,7 +6,9 @@ scratch directory under target/, serves it on 127.0.0.1 port 0 with Python's
 ssl module, and removes the keys afterwards. No row leaves loopback. Where
 the pinned curl exists (Linux, the CI image) the same argv runs against the
 same server and its exit status, stdout, request bytes and diagnostic phrase
-are checked too: that is the comparison the contract's table states.
+are checked too: that is the comparison the contract's table states. Rows over
+more than one connection add a cleartext listener and one that speaks both
+cleartext and TLS on a single port, also on 127.0.0.1 port 0.
 
   tools/https-test [BINARY]            the rows
   tools/https-test --measure [BINARY]  time and peak memory of a local fetch
@@ -269,6 +271,171 @@ def compare_oracle(pki, work, leaf, argv_for, code, phrase):
     return problems
 
 
+class Listener:
+    """A keep-alive HTTP/1.1 listener on 127.0.0.1: 'tls', 'plain', or 'dual' (TLS when a
+    connection's first byte is a handshake record, 0x16, else cleartext). Each connection's
+    kind and requests are recorded in accept order. `routes` maps a path to a status and a
+    Location; any other path answers 200 with a body naming the connection's kind and path."""
+
+    def __init__(self, pki, mode):
+        self.mode = mode
+        self.ctx = None
+        if mode != 'plain':
+            self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            self.ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+            self.ctx.load_cert_chain(str(pki / 'good.pem'), str(pki / 'good.key'))
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(('127.0.0.1', 0))
+        self.sock.listen(8)
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.routes = {}
+        self.conns = []
+        self.lock = threading.Lock()
+        self.stop = False
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        while not self.stop:
+            try:
+                raw, _ = self.sock.accept()
+            except (socket.timeout, OSError):
+                continue
+            with self.lock:
+                record = {'kind': self.mode, 'requests': []}
+                self.conns.append(record)
+            threading.Thread(target=self.handle, args=(raw, record), daemon=True).start()
+
+    def handle(self, raw, record):
+        raw.settimeout(60)
+        conn = raw
+        try:
+            if self.mode == 'dual':
+                first = raw.recv(1, socket.MSG_PEEK)
+                record['kind'] = 'tls' if first[:1] == b'\x16' else 'plain'
+            if record['kind'] == 'tls':
+                conn = self.ctx.wrap_socket(raw, server_side=True)
+            got = b''
+            while True:
+                while b'\r\n\r\n' not in got:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        return
+                    got += chunk
+                head, got = got.split(b'\r\n\r\n', 1)
+                record['requests'].append(head + b'\r\n\r\n')
+                path = head.split(b' ')[1].decode()
+                if path in self.routes:
+                    status, location = self.routes[path]
+                    reply = b'HTTP/1.1 %d Moved\r\nLocation: %s\r\nContent-Length: 6\r\n\r\nmoved\n' % (
+                        status, location.encode())
+                else:
+                    body = f"{record['kind']} {path}\n".encode()
+                    reply = b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(body) + body
+                conn.sendall(reply)
+        except (ssl.SSLError, OSError) as e:
+            record['requests'].append(('ended: ' + type(e).__name__).encode())
+        finally:
+            conn.close()
+
+    def seen(self):
+        with self.lock:
+            return [(c['kind'], [ua_free(r) for r in c['requests']]) for c in self.conns]
+
+    def close(self):
+        self.stop = True
+        self.thread.join(5)
+        self.sock.close()
+
+
+def get(path, host, extra=''):
+    return f'GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: -\r\nAccept: */*\r\n{extra}\r\n'.encode()
+
+
+PRIVATE = ['-H', 'Authorization: Bearer row', '-H', 'Cookie: c=1']
+PRIVATE_FIELDS = 'Authorization: Bearer row\r\nCookie: c=1\r\n'
+REDIRECT_OUT = '%{num_redirects} %{num_connects} %{scheme} %{url_effective}\\n'
+
+# Rows over more than one connection (docs/HTTPS.md, the scheme section). Each names its
+# listeners, its redirects (listener, path, status, target), its argv after the common
+# prefix, and what both programs must give: exit, stdout, and per listener each
+# connection's kind and requests in order. P maps a listener to its port.
+CHAIN_ROWS = [
+    dict(name='https-pool-http-then-https', listeners={'D': 'dual'}, redirects=lambda P: [],
+         argv=lambda P: ['-w', '%{num_connects}\\n', f'http://localhost:{P["D"]}/one',
+                         f'https://localhost:{P["D"]}/two'],
+         stdout=lambda P: b'plain /one\n1\ntls /two\n1\n',
+         seen=lambda P: {'D': [('plain', [get('/one', f'localhost:{P["D"]}')]),
+                               ('tls', [get('/two', f'localhost:{P["D"]}')])]}),
+    dict(name='https-pool-https-then-http', listeners={'D': 'dual'}, redirects=lambda P: [],
+         argv=lambda P: ['-w', '%{num_connects}\\n', f'https://localhost:{P["D"]}/one',
+                         f'http://localhost:{P["D"]}/two'],
+         stdout=lambda P: b'tls /one\n1\nplain /two\n1\n',
+         seen=lambda P: {'D': [('tls', [get('/one', f'localhost:{P["D"]}')]),
+                               ('plain', [get('/two', f'localhost:{P["D"]}')])]}),
+    dict(name='https-redir-private-fields-to-http', listeners={'D': 'dual'},
+         redirects=lambda P: [('D', '/go', 302, f'http://localhost:{P["D"]}/fetch')],
+         argv=lambda P: [*PRIVATE, '-L', f'https://localhost:{P["D"]}/go'],
+         stdout=lambda P: b'plain /fetch\n',
+         seen=lambda P: {'D': [('tls', [get('/go', f'localhost:{P["D"]}', PRIVATE_FIELDS)]),
+                               ('plain', [get('/fetch', f'localhost:{P["D"]}')])]}),
+    dict(name='https-redir-to-http', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('A', '/go', 302, f'http://127.0.0.1:{P["C"]}/fetch')],
+         argv=lambda P: ['-L', '-w', REDIRECT_OUT, f'https://localhost:{P["A"]}/go'],
+         stdout=lambda P: b'plain /fetch\n1 2 http http://127.0.0.1:%d/fetch\n' % P['C'],
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])],
+                         'C': [('plain', [get('/fetch', f'127.0.0.1:{P["C"]}')])]}),
+    dict(name='https-redir-auto-referer', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('A', '/go', 302, f'http://127.0.0.1:{P["C"]}/fetch')],
+         argv=lambda P: ['-L', '-e', ';auto', f'https://localhost:{P["A"]}/go'],
+         stdout=lambda P: b'plain /fetch\n',
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])],
+                         'C': [('plain', [get('/fetch', f'127.0.0.1:{P["C"]}',
+                                              f'Referer: https://localhost:{P["A"]}/go\r\n')])]}),
+]
+
+
+def chain_take(pki, work, row, program, alias, extra):
+    """One program's run of a chain row on fresh listeners; the problems found."""
+    listeners = {k: Listener(pki, mode) for k, mode in row['listeners'].items()}
+    P = {k: v.port for k, v in listeners.items()}
+    for key, path, status, target in row['redirects'](P):
+        listeners[key].routes[path] = (status, target)
+    argv = [*extra, '-q', '-sS', '--cacert', 'pki/root.pem', *row['argv'](P)]
+    try:
+        got = invoke(program, alias, work, argv)
+    except subprocess.TimeoutExpired:
+        got = ('timeout', b'', b'')
+    time.sleep(0.05)
+    for v in listeners.values():
+        v.close()
+    problems = []
+    want = (0, row['stdout'](P), b'')
+    if got != want:
+        problems.append(f'{alias} {got!r} want {want!r}')
+    seen = {k: v.seen() for k, v in listeners.items()}
+    if seen != row['seen'](P):
+        problems.append(f'{alias} connections {seen!r} want {row["seen"](P)!r}')
+    return problems
+
+
+def chain_rows(pki, work):
+    failed = []
+    for row in CHAIN_ROWS:
+        problems = chain_take(pki, work, row, binary, 'howl', [])
+        if use_oracle:
+            problems += chain_take(pki, work, row, oracle, 'curl', ['--http1.1'])
+        if problems:
+            failed.append(row['name'])
+            print('FAIL ' + row['name'] + ' ' + '; '.join(problems), flush=True)
+        else:
+            print('PASS ' + row['name'], flush=True)
+    return failed
+
+
 def peak(program, alias, work, argv):
     """Wall seconds and peak RSS bytes of one run, read by /usr/bin/time -l."""
     exe = work / alias
@@ -317,10 +484,12 @@ def main():
                 measured(work / 'pki', work)
                 return 0
             failed = rows(work / 'pki', work)
+            failed += chain_rows(work / 'pki', work)
         finally:
             for key in (work / 'pki').glob('*.key'):
                 key.unlink()
-    print(f'SUMMARY https pass={len(ROWS) - len(failed)} fail={len(failed)} of {len(ROWS)}'
+    total = len(ROWS) + len(CHAIN_ROWS)
+    print(f'SUMMARY https pass={total - len(failed)} fail={len(failed)} of {total}'
           + (' oracle=pinned' if use_oracle else ' oracle=not-on-this-host'), flush=True)
     return 1 if failed else 0
 
