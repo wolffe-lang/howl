@@ -27,7 +27,7 @@ file, or stdin sent chunked) and `--expect100-timeout`, `--connect-timeout`,
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
 slashes as the pinned reference does. A connection a reply leaves open carries
-the next request to the same host and port, as the reference's does.
+the next request to the same scheme, host and port, as the reference's does.
 
 `--connect-timeout` bounds a dial; `-m`/`--max-time` gives an attempt one I/O
 deadline across redirects, restarted for each retry. Each new dial takes the
