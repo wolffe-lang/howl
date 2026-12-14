@@ -303,9 +303,9 @@ These are not divergences, and remain discoverable here:
   (`--expect100-timeout`) for a reply: a 100 or no reply sends it, and a final
   response in its place ends the transfer with that response.
 - On a redirect, explicit Authorization, Cookie and Host fields are kept for the
-  first URL's host and port, the host compared without case. They are dropped
-  when the host or the port changes, and sent again when the chain returns, as
-  measured; a dropped Host field is rebuilt from the URL.
+  first URL's scheme, host and port, the host compared without case. They are
+  dropped when the scheme, the host or the port changes, and sent again when the
+  chain returns, as measured; a dropped Host field is rebuilt from the URL.
 - With three initial fields followed by one chunked trailer, `num_headers`
   reports `1`, the last field block. The manual says “the number of response
   headers in the most recent request (restarted at each redirect).” The wording
