@@ -372,6 +372,13 @@ fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
     next
 }
 
+/// Whether a hop to `endpoint` is still at the first URL's origin: the same
+/// scheme, host and port. Off it, custom Authorization, Cookie and Host fields
+/// are left out.
+fn same_origin(endpoint: url.Endpoint, start: url.Endpoint) -> bool {
+    endpoint.secure == start.secure && endpoint.host == start.host && endpoint.port == start.port
+}
+
 /// One attempt at a URL: its request, then each redirect -L follows. A 3xx
 /// with a Location is followed; any response's Location not followed is
 /// reported as %{redirect_url}. `offset` is where a resume continues, 0 for
@@ -413,7 +420,9 @@ fn fetch(
             diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
             return 3
         }
-        hop.origin = endpoint.host == start.host && endpoint.port == start.port
+        // Measured: a change of scheme alone, either way, leaves the first
+        // URL's origin, as a change of host or port does (docs/HTTPS.md).
+        hop.origin = same_origin(endpoint, start)
         let code = exchange(o, endpoint, hop, mut output, mut dump, mut r, mut pool)
         if code != 0 { return code }
         if r.location == "" { return 0 }
