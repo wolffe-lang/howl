@@ -955,9 +955,12 @@ fn send_body(
     if size == -1 { write_bytes(mut s, "0\r\n\r\n".bytes())? }
 }
 
-/// A connection a reply left open, kept for a later request to the same host
-/// spelling and port.
+/// A connection a reply left open, kept for a later request to the same
+/// scheme, host spelling and port.
 pub struct Kept {
+    /// Whether it carries TLS: an https request never takes a cleartext
+    /// connection, nor an http request a TLS one (measured, docs/HTTPS.md).
+    secure: bool,
     host: str,
     port: int,
     /// The HTTP version of the last reply on it; measured: after an HTTP/1.0
@@ -986,13 +989,15 @@ pub fn close_all(mut pool: List[Kept]) {
     }
 }
 
-/// The place of a usable kept connection to `host` and `port`, -1 when none.
-/// Measured: one that has become readable, because the server closed it or
-/// sent bytes no request asked for, is not used; it is closed and dropped.
-fn idle(mut pool: List[Kept], host: str, port: int) -> int {
+/// The place of a usable kept connection for `endpoint`'s scheme, host and
+/// port, -1 when none. Measured: one that has become readable, because the
+/// server closed it or sent bytes no request asked for, is not used; it is
+/// closed and dropped.
+fn idle(mut pool: List[Kept], endpoint: url.Endpoint) -> int {
     var i = 0
     while i < pool.len {
-        if pool[i].host == host && pool[i].port == port {
+        let same = pool[i].secure == endpoint.secure
+        if same && pool[i].host == endpoint.host && pool[i].port == endpoint.port {
             var set = List[int]()
             (mut set).push(pool[i].sock.fd)
             let ready = net.wait(set, 0) else List[int]()
@@ -1118,7 +1123,7 @@ pub fn transfer(
     stats.method = copy hop.word
     stats.expected = -1
     stats.referer = if hop.referer != "" && !overridden(o, "referer:") then copy hop.referer else ""
-    let at = idle(mut pool, endpoint.host, endpoint.port)
+    let at = idle(mut pool, endpoint)
     if at >= 0 {
         let before = stats.uploaded
         let version = copy pool[at].version
@@ -1259,6 +1264,7 @@ fn settle(
     if state == KEEP {
         (mut pool).push(
             copy Kept {
+                secure: false,
                 host: copy endpoint.host,
                 port: endpoint.port,
                 version: copy version,
