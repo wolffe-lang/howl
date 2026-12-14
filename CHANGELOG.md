@@ -2,6 +2,12 @@
 
 ## Unreleased — 2026-12-03
 
+- An `https://` URL never takes a kept cleartext connection to the same
+  host and port, and a redirect that changes only the scheme drops custom
+  `Authorization`, `Cookie` and `Host` fields, as the reference does. Before,
+  two URLs or a redirect between `http://` and `https://` on one port could
+  carry an https request, or those fields, in cleartext.
+
 - Fetch `https://` URLs over TLS 1.3 with the bundled standard library's
   client, trusting only `--cacert`. A refused certificate exits as the
   reference does (60 for an unknown issuer, a wrong host, an expired or a
