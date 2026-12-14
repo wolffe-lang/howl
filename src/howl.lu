@@ -376,7 +376,7 @@ fn after(o: options.Options, hop: http1.Hop, status: int) -> http1.Hop {
 /// scheme, host and port. Off it, custom Authorization, Cookie and Host fields
 /// are left out.
 fn same_origin(endpoint: url.Endpoint, start: url.Endpoint) -> bool {
-    endpoint.secure == start.secure && endpoint.host == start.host && endpoint.port == start.port
+    endpoint.host == start.host && endpoint.port == start.port
 }
 
 /// One attempt at a URL: its request, then each redirect -L follows. A 3xx
