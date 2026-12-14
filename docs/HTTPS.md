@@ -58,6 +58,31 @@ row promises those four, and curl reports a certificate-path signature failure
 as 60. After the handshake, a failed TLS read is `NAME: (56) TLS receive
 failed: REASON` and a failed write `NAME: (55) TLS send failed: REASON`.
 
+## The scheme is part of a connection's and an origin's identity
+
+Measured on the reference: a server port that answers both cleartext HTTP and
+TLS gets a new TLS connection for an `https://` URL even when a cleartext
+connection to the same host and port is open, and the reverse. Custom
+`Authorization`, `Cookie` and `Host` fields stay with the first URL's scheme,
+host and port: a redirect that changes only the scheme drops them, in either
+direction, as one that changes the host or the port does.
+
+- A kept connection carries a later request only when that request's scheme,
+  host and port are all the kept connection's. An HTTPS connection is still
+  never kept (see below), so an `https://` URL always opens its own.
+- `-L` from `https://` to `http://` is followed, as the reference follows it.
+  The cleartext hop gets no custom `Authorization`, `Cookie` or `Host` field
+  when its scheme differs from the first URL's. With `-e ';auto'` it gets a
+  `Referer` naming the `https://` URL, as the reference sends it.
+
+| Row | Fixture | Both programs |
+|---|---|---|
+| http then https on one port | two URLs, `http://localhost:P/one` then `https://localhost:P/two`, one port speaking both | two connections, the second TLS; both bodies; `%{num_connects}` 1 each |
+| https then http on one port | the same, in the other order | two connections, the first TLS |
+| private fields on a downgrade | `https://localhost:P/go` answers 302 to `http://localhost:P/fetch`, with `-H Authorization` and `-H Cookie` | the second request carries neither |
+| downgrade followed | `https://localhost:A/go` answers 302 to `http://127.0.0.1:C/fetch` | exit 0, one redirect, two connections, `%{scheme}` `http` |
+| automatic referer on a downgrade | the same with `-e ';auto'` | the cleartext request names the `https://` URL in `Referer` |
+
 ## Refused by name, before any connection (exit 2)
 
 - `https://` without `--cacert`: `NAME: not yet implemented: https without
