@@ -99,8 +99,8 @@ pub fn anchors(path: str) -> List[byte] ! Trust {
 /// The system's bundle files, in the order they are looked through, for the
 /// OS `std.os.name()` answers: macOS's one file, else the Linux distributions'
 /// places and PAX's DER bundle last (docs/HTTPS.md).
-pub fn candidates(os_name: str) -> List[str] {
-    if os_name == "macos" { return ["/etc/ssl/cert.pem"] }
+pub fn candidates(system: str) -> List[str] {
+    if system == "macos" { return ["/etc/ssl/cert.pem"] }
     [
         "/etc/ssl/certs/ca-certificates.crt",
         "/etc/pki/tls/certs/ca-bundle.crt",
