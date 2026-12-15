@@ -83,24 +83,60 @@ direction, as one that changes the host or the port does.
 | downgrade followed | `https://localhost:A/go` answers 302 to `http://127.0.0.1:C/fetch` | exit 0, one redirect, two connections, `%{scheme}` `http` |
 | automatic referer on a downgrade | the same with `-e ';auto'` | the cleartext request names the `https://` URL in `Referer` |
 
+## Redirects into https
+
+`-L` follows a redirect into `https://` from `http://` or from another
+`https://` URL, as the reference does. Each `https://` hop opens its own
+connection and shakes TLS before any byte of its request, with the hop's own
+URL host as the name to certify and the same `--cacert` anchors; its refusals
+are those of a first URL, with the redirect counted and the hop's URL as
+`%{url_effective}`. `--max-redirs` and its exit 47, the method rules of
+301/302/303/307/308, `-i` and `-e ';auto'` behave as on cleartext. The scheme
+of the effective URL is `%{scheme}`'s answer; for a URL fetched without a
+redirect, `%{url.scheme}` and `%{urle.scheme}` give it too.
+
+| Row | Fixture | curl (pinned) | howl |
+|---|---|---|---|
+| http to https | `http://127.0.0.1:C/go` answers 302 to `https://localhost:A/fetch` | exit 0, the body; `%{num_redirects}` 1, `%{num_connects}` 2, `%{scheme}` `https` | the same |
+| same origin | `https://localhost:A/go` answers 302 to `/fetch` | exit 0; both requests on one connection | exit 0; the same requests, one connection each (see Not matched yet) |
+| another port | `https://localhost:A/go` answers 302 to `https://localhost:B/fetch` | exit 0; two connections | the same |
+| wrong name at the second hop | the target serves a leaf for `other.test` only | exit 60 after one redirect, its name-mismatch line; the target reads no request | exit 60, `NAME: (60) TLS certificate verification failed: name_mismatch`; the target reads no request |
+| redirect limit | `http://` to `https://` to `https://`, `--max-redirs 1` | exit 47, `Maximum (1) redirects followed`; the third server is never contacted | the same |
+| a loop | `https://localhost:A/loop` answers 302 to itself, `--max-redirs 2` | exit 47 after three requests on one connection | exit 47 after the same three requests, one connection each |
+| private fields to https | one port speaking both, `http://localhost:P/go` answers 302 to `https://localhost:P/fetch`, with `-H Authorization` and `-H Cookie` | the TLS request carries neither | the same |
+| POST kept by 307 | `-d x=1`, `http://` answers 307 to `https://` | the POST and its body over TLS | the same |
+| both header blocks | `-i`, `http://` to `https://` | the 302's header block, the 200's, then the body | the same |
+| scheme spellings in a Location | `HTTPS://localhost:A/fetch`; `//localhost:B/fetch` from an `https://` URL | both followed over TLS; `%{url_effective}` in lower case | the same |
+| not followed | no `-L`, `http://` answers 302 to `https://` | exit 0, the 302's body; `%{redirect_url}` is the `https://` URL | the same |
+| scheme write-out | `-w '%{scheme} %{url.scheme} %{urle.scheme}'` on `https://localhost:A/fetch` | `https https https` | the same |
+| IP-address target | `https://localhost:A/go` answers 302 to `https://127.0.0.1:I/fetch`, whose leaf names that address | exit 0, the body | exit 2, `NAME: not yet implemented: an IP address as an https host`; the target sees no connection |
+| target without trust | `http://` to `https://` with no `--cacert` | exit 60 from its default store | exit 2, `NAME: not yet implemented: https without --cacert`; the target sees no connection |
+
 ## Refused by name, before any connection (exit 2)
 
 - `https://` without `--cacert`: `NAME: not yet implemented: https without
   --cacert`. curl would read its default bundle or `CURL_CA_BUNDLE` /
-  `SSL_CERT_FILE`; howl reads no default store yet.
+  `SSL_CERT_FILE`; howl reads no default store yet. A redirect target is
+  refused the same way, before any connection to it.
 - An IP-address host in an `https://` URL: `NAME: not yet implemented: an IP
-  address as an https host`. The bundled library checks DNS names only.
+  address as an https host`. The bundled library checks DNS names only. A
+  redirect target is refused the same way, before any connection to it.
 - `--cacert` naming a file that does not exist: curl's exit 2 and its three
   lines, `option --cacert: is badly used here` among them, with NAME.
 - `-k`/`--insecure`, `--capath`, `--cert`, `--key`, `--ciphers`,
   `--tlsv1.x`, `--tls-max` and the other TLS options stay refused by name as
   options not yet in the table.
-- A redirect into `https://` stays refused as before.
 
 ## Not matched yet (no row claims these)
 
 - A kept HTTPS connection: each HTTPS transfer closes its connection after the
-  reply, so `%{num_connects}` counts one per HTTPS URL where curl may reuse.
+  reply, so `%{num_connects}` counts one per HTTPS URL where curl may reuse,
+  and each `https://` hop of a redirect chain opens its own connection where
+  curl carries same-origin hops on one.
+- A redirect between two different DNS names over TLS: the rows can name only
+  `localhost` for TLS without `--resolve`, which is not in the option table
+  yet, so no row moves between two TLS names; the hop from `127.0.0.1` to
+  `localhost` shows each hop certified by its own host.
 - A close-delimited body over TLS ends at the server's close_notify or at a
   bare end of stream alike; the bundled library does not tell them apart, so
   curl's exit 56 for a stream cut without close_notify is not matched.
@@ -108,7 +144,10 @@ direction, as one that changes the host or the port does.
   leaf's validity window first, then its name, then builds the path, so a leaf
   for the wrong host from an unknown issuer is reported as `name_mismatch`,
   where curl reports the issuer first.
-- `%{scheme}` and its spellings still print `http` for an https URL.
+- `%{url.scheme}` and `%{urle.scheme}` after a redirect that changes the
+  scheme: the manual describes the first as the URL fetched and the second as
+  the effective one, and howl answers so, but a host curl printed the first
+  URL's scheme for both; no row claims either until the reference is measured.
 - `--connect-timeout` bounds the TCP dial only; `-m` bounds the handshake as
   part of the attempt.
 - TLS 1.2, other suites and groups, HelloRetryRequest, session resumption, and
