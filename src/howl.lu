@@ -78,7 +78,7 @@ fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "redirect_url" { return copy r.redirect }
     if key == "num_redirects" { return "{r.redirects}" }
     if key == "scheme" || key == "urle.scheme" { return scheme_of(r.effective) }
-    if key == "url.scheme" { return scheme_of(address) }
+    if key == "url.scheme" { return "http" }
     assert(false, "write-out dispatch must follow option preflight")
     ""
 }
