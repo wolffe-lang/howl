@@ -59,7 +59,8 @@ before a connection; no empty or invented placeholder value is emitted.
 follow-up. Progress/verbose presentation is also explicitly not-yet; ordinary
 reference comparisons use `-sS`, not an assertion about a default progress meter.
 
-HTTPS fetches `https://` URLs over TLS 1.3, trusting only the `--cacert` file,
+HTTPS fetches `https://` URLs over TLS 1.3, trusting the `--cacert` file, else
+the file `CURL_CA_BUNDLE` or `SSL_CERT_FILE` names, else the system's bundle,
 and `-L` follows redirects into and out of `https://`, each hop certified by its
 own host; [HTTPS](docs/HTTPS.md) states what it offers, what it refuses and what
 it does not match yet. Other TLS options, HTTP/2,
