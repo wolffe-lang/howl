@@ -14,8 +14,10 @@ PKI made fresh for each take; no row reaches the public internet.
   standard library verifies: ed25519, ecdsa_secp256r1_sha256,
   ecdsa_secp384r1_sha384 and rsa_pss_rsae_sha256/384/512. No ALPN is offered;
   the reply is read as HTTP/1.1. SNI carries the URL's host in lower case.
-- Trust comes from `--cacert FILE` only: a PEM file of one or more
-  `CERTIFICATE` blocks, each one a trust anchor. The last `--cacert` wins.
+- Trust comes from one file of trust anchors (see "Where trust comes from"):
+  `--cacert FILE` when given (the last one wins), else the file named by
+  `CURL_CA_BUNDLE`, else by `SSL_CERT_FILE`, else the system's bundle. A PEM
+  file holds one or more `CERTIFICATE` blocks, each one a trust anchor.
 - The server's chain must reach one of those anchors, every certificate must be
   inside its validity window at the current UTC time, and a subjectAltName
   dNSName of the leaf must match the URL's host (RFC 9525: case-insensitive, a
@@ -110,14 +112,78 @@ redirect, `%{url.scheme}` and `%{urle.scheme}` give it too.
 | not followed | no `-L`, `http://` answers 302 to `https://` | exit 0, the 302's body; `%{redirect_url}` is the `https://` URL | the same |
 | scheme write-out | `-w '%{scheme} %{url.scheme} %{urle.scheme}'` on `https://localhost:A/fetch` | `https https https` | the same |
 | IP-address target | `https://localhost:A/go` answers 302 to `https://127.0.0.1:I/fetch`, whose leaf names that address | exit 0, the body | exit 2, `NAME: not yet implemented: an IP address as an https host`; the target sees no connection |
-| target without trust | `http://` to `https://` with no `--cacert` | exit 60 from its default store | exit 2, `NAME: not yet implemented: https without --cacert`; the target sees no connection |
+| target without `--cacert` | `http://` to `https://` with no `--cacert` and no trust variable | exit 60 from the system's bundle | the same: `NAME: (60) TLS certificate verification failed: issuer_mismatch` |
+
+## Where trust comes from
+
+The first of these that applies names the one file howl reads for its trust
+anchors, for a first URL and every `https://` redirect target alike. A
+variable that is unset or empty is skipped.
+
+1. `--cacert FILE`.
+2. `CURL_CA_BUNDLE`.
+3. `SSL_CERT_FILE`.
+4. The system's bundle: the first regular file among, on macOS,
+   `/etc/ssl/cert.pem`; elsewhere (Linux and PAX),
+   `/etc/ssl/certs/ca-certificates.crt` (Debian, Ubuntu, Arch, Alpine with
+   ca-certificates), `/etc/pki/tls/certs/ca-bundle.crt` (Fedora, RHEL),
+   `/etc/ssl/ca-bundle.pem` (openSUSE),
+   `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` (RHEL's extracted set),
+   `/etc/ssl/cert.pem`, and last PAX's `/etc/ssl/certs/ca-roots.der`. That last
+   file is Mozilla's set as curl extracts it, its certificates' DER
+   concatenated, and is read as DER; every other file is read as PEM.
+
+The reference reads the variables in the same order (measured, with
+`--cacert` before both and `CURL_CA_BUNDLE` before `SSL_CERT_FILE`). Its
+system bundle is the one path its build was configured with. howl looks
+through the list because one static howl runs on every Linux distribution,
+each of which keeps its bundle in its own place. On the CI image both read
+Ubuntu's bundle. On macOS the file is the one the system's curl reads, not
+the keychain: certificates added to the keychain are not trusted.
+
+- A file named by a variable that is missing, unreadable or holds no usable
+  certificate is refused as an unusable `--cacert` file is: exit 77,
+  `NAME: (77) error adding trust anchors from file: FILE`.
+- No file at all (no `--cacert`, no variable, none of the list present):
+  exit 77, `NAME: (77) no CA certificate bundle found; name one with --cacert`.
+- `SSL_CERT_DIR`, set and not empty, with no `--cacert`: refused by name, exit
+  2, before any connection (below). The reference reads it as a directory of
+  certificates named by subject hash; howl reads no such directory yet, and
+  would otherwise trust less than the reference does without saying so.
+- Anchors the bundled library cannot parse are skipped, so a server whose chain
+  reaches only such a root is refused `issuer_mismatch` where the reference may
+  fetch.
+
+| Row | Fixture | curl (pinned) | howl |
+|---|---|---|---|
+| system bundle | no `--cacert`, no variable; the test root is in no system bundle | exit 60, `unable to get local issuer certificate (20)` | exit 60, `NAME: (60) TLS certificate verification failed: issuer_mismatch` |
+| `CURL_CA_BUNDLE` | names the test root's file | exit 0, the body | the same |
+| `SSL_CERT_FILE` | names the test root's file | exit 0, the body | the same |
+| the variables' order | `CURL_CA_BUNDLE` names an unrelated root, `SSL_CERT_FILE` the test root | exit 60 | exit 60, `issuer_mismatch` |
+| `--cacert` first | `--cacert` names the test root, `CURL_CA_BUNDLE` an unrelated one | exit 0 | the same |
+| an empty variable | `CURL_CA_BUNDLE` empty, `SSL_CERT_FILE` the test root | exit 0 | the same |
+| a missing file | `CURL_CA_BUNDLE` names no file | exit 77 | exit 77, `error adding trust anchors from file: FILE`, before any connection |
+| an unusable file | `CURL_CA_BUNDLE` names a file with no certificate | exit 77 | the same line as above, before any connection |
+| a hashed directory | `SSL_CERT_DIR` set, no `--cacert` | exit 60 (the directory holds no root it uses) | exit 2, `NAME: not yet implemented: SSL_CERT_DIR`, before any connection |
+
+## TLS 1.2
+
+The bundled library speaks TLS 1.3 only. A server that speaks only TLS 1.2
+answers its hello with a `protocol_version` alert, which the library reports
+as `handshake_failure`, as it does every alert but one. howl therefore exits
+35 with `NAME: (35) TLS handshake failed: handshake_failure`; the reference
+negotiates TLS 1.2 and fetches. A named refusal needs the library to report
+the alert's description.
+
+| Row | Fixture | curl (pinned) | howl |
+|---|---|---|---|
+| TLS 1.2 only | a server limited to TLS 1.2, `--cacert` the test root | exit 0, the body | exit 35, `NAME: (35) TLS handshake failed: handshake_failure`; no request is sent |
 
 ## Refused by name, before any connection (exit 2)
 
-- `https://` without `--cacert`: `NAME: not yet implemented: https without
-  --cacert`. curl would read its default bundle or `CURL_CA_BUNDLE` /
-  `SSL_CERT_FILE`; howl reads no default store yet. A redirect target is
-  refused the same way, before any connection to it.
+- `SSL_CERT_DIR` set and not empty with no `--cacert`: `NAME: not yet
+  implemented: SSL_CERT_DIR`. A redirect target into `https://` is refused the
+  same way, before any connection to it.
 - An IP-address host in an `https://` URL: `NAME: not yet implemented: an IP
   address as an https host`. The bundled library checks DNS names only. A
   redirect target is refused the same way, before any connection to it.
@@ -150,8 +216,14 @@ redirect, `%{url.scheme}` and `%{urle.scheme}` give it too.
   URL's scheme for both; no row claims either until the reference is measured.
 - `--connect-timeout` bounds the TCP dial only; `-m` bounds the handshake as
   part of the attempt.
-- TLS 1.2, other suites and groups, HelloRetryRequest, session resumption, and
-  HTTP/2 over TLS.
+- TLS 1.2 (see its row), other suites and groups, HelloRetryRequest, session
+  resumption, and HTTP/2 over TLS.
+- `--capath`, `SSL_CERT_DIR` and the reference's configured certificate
+  directory: no directory of hashed certificates is read. On Ubuntu that
+  directory holds the same roots as the bundle howl reads.
+- The reference's exit-77 line for a file named by `CURL_CA_BUNDLE` or
+  `SSL_CERT_FILE`: the rows check its exit only until the pinned curl's
+  phrase for that case is recorded.
 
 ## Cost
 
