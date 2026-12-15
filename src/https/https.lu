@@ -121,8 +121,8 @@ pub fn first_file(paths: List[str]) -> str {
 /// else SSL_CERT_FILE's, an empty value being skipped; "" when none names one.
 pub fn named(cacert: str, bundle: str, file: str) -> str {
     if cacert != "" { return copy cacert }
-    if bundle != "" { return copy bundle }
-    copy file
+    if file != "" { return copy file }
+    copy bundle
 }
 
 /// The trust file this run reads (docs/HTTPS.md): the one named, else the
