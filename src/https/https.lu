@@ -138,8 +138,7 @@ pub fn source(cacert: str) -> str {
 /// Whether SSL_CERT_DIR names a directory of hashed certificates, which howl
 /// does not read yet: set and not empty.
 pub fn cert_dir_set() -> bool {
-    let dir = env_get("SSL_CERT_DIR") else ""
-    dir != ""
+    false
 }
 
 fn digits(s: str) -> int {
