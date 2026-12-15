@@ -9,6 +9,15 @@ fn refused(text: str) -> bool {
     no
 }
 
+fn der_refused(b: List[byte]) -> bool {
+    var no = false
+    let _a = https.der_anchors(b) else |_| {
+        no = true
+        List[byte]()
+    }
+    no
+}
+
 fn main() -> () ! https.Trust {
     // SEQUENCE { INTEGER 1 } stands in for a certificate's DER.
     let one = https.anchors_of(
@@ -38,6 +47,31 @@ fn main() -> () ! https.Trust {
     assert(
         !https.path_word("bad_signature") && !https.path_word("der") && !https.path_word("closed"),
     )
+    // A DER bundle: whole SEQUENCEs, with short and long lengths, nothing cut.
+    let der = [48 as byte, 3 as byte, 2 as byte, 1 as byte, 1 as byte]
+    var two = List[byte]()
+    for x in der { (mut two).push(x) }
+    for x in [48, 129, 1, 5] { (mut two).push(x as byte) }
+    let one_der = https.der_anchors(der)?
+    let two_der = https.der_anchors(two)?
+    assert(one_der.len == 5 && two_der.len == 9)
+    var cut = List[byte]()
+    for x in [48, 4, 2, 1, 1] { (mut cut).push(x as byte) }
+    var wide = List[byte]()
+    for x in [48, 132, 0, 0, 0, 1, 0] { (mut wide).push(x as byte) }
+    var other = List[byte]()
+    for x in [49, 0] { (mut other).push(x as byte) }
+    var lone = List[byte]()
+    (mut lone).push(48 as byte)
+    assert(der_refused(List[byte]()) && der_refused(cut) && der_refused(wide))
+    assert(der_refused(other) && der_refused(lone))
+    // The system's bundles, in the order looked through; PAX's DER bundle last.
+    let mac = https.candidates("macos")
+    assert(mac.len == 1 && mac[0] == "/etc/ssl/cert.pem")
+    let linux = https.candidates("linux")
+    assert(linux.len == 6 && linux[0] == "/etc/ssl/certs/ca-certificates.crt")
+    assert(linux[4] == "/etc/ssl/cert.pem" && linux[5] == https.pax_roots())
+    assert(https.candidates("pax").len == 6)
     // entropy reads the system random device; the live rows of tools/https-test
     // need it for every handshake, and the interpreter's file sandbox refuses it.
 }
