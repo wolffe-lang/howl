@@ -120,8 +120,8 @@ pub fn first_file(paths: List[str]) -> str {
 /// The trust file named for a run: `cacert` when given, else CURL_CA_BUNDLE's,
 /// else SSL_CERT_FILE's, an empty value being skipped; "" when none names one.
 pub fn named(cacert: str, bundle: str, file: str) -> str {
-    if cacert != "" { return copy cacert }
     if bundle != "" { return copy bundle }
+    if cacert != "" { return copy cacert }
     copy file
 }
 
