@@ -420,6 +420,16 @@ fn fetch(
             diagnostic(o, 3, "URL rejected: malformed or unsupported cleartext URL")
             return 3
         }
+        // A redirect target meets the first URL's refusals by name, before any
+        // connection to it (docs/HTTPS.md); the first URL met them in `one`.
+        if endpoint.secure && o.cacert == "" {
+            eprint("{options.program()}: not yet implemented: https without --cacert")
+            return 2
+        }
+        if endpoint.secure && https.ip_literal(endpoint.host) {
+            eprint("{options.program()}: not yet implemented: an IP address as an https host")
+            return 2
+        }
         // Measured: a change of scheme alone, either way, leaves the first
         // URL's origin, as a change of host or port does (docs/HTTPS.md).
         hop.origin = same_origin(endpoint, start)
@@ -466,11 +476,6 @@ fn fetch(
         r.effective = copy next
         if next.starts_with("ftp:") {
             diagnostic(o, 1, "Protocol \"ftp\" is disabled (in redirect)")
-            return 1
-        }
-        // howl has no TLS yet; the oracle would attempt the handshake.
-        if next.starts_with("https:") {
-            diagnostic(o, 1, "Protocol \"https\" not supported (in redirect)")
             return 1
         }
         // With -J and no name yet, the URL fetched last names the file.
