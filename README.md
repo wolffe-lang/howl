@@ -59,9 +59,10 @@ before a connection; no empty or invented placeholder value is emitted.
 follow-up. Progress/verbose presentation is also explicitly not-yet; ordinary
 reference comparisons use `-sS`, not an assertion about a default progress meter.
 
-A first HTTPS slice fetches `https://` URLs over TLS 1.3, trusting only the
-`--cacert` file; [HTTPS](docs/HTTPS.md) states what it offers, what it
-refuses and what it does not match yet. Other TLS options, HTTP/2,
+HTTPS fetches `https://` URLs over TLS 1.3, trusting only the `--cacert` file,
+and `-L` follows redirects into and out of `https://`, each hop certified by its
+own host; [HTTPS](docs/HTTPS.md) states what it offers, what it refuses and what
+it does not match yet. Other TLS options, HTTP/2,
 compression, authentication, cookies and proxies are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
 a later breadth milestone. Resume, when available, is by offset and is not an
