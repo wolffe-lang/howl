@@ -46,8 +46,10 @@ pub error Errors = {
     Handshake(str),
     /// A protected record after the handshake failed; the library's word.
     Receive(str),
-    /// A --cacert file with no usable certificate (curl's 77).
+    /// A trust file with no usable certificate (curl's 77).
     Untrusted(str),
+    /// No trust file: no --cacert, no variable, no system bundle (77).
+    Unbundled,
 }
 
 /// Measured limits: a status or field line of 102,400 bytes or more with its
@@ -1018,7 +1020,9 @@ fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> Link !
         let sock = connect(endpoint, o, mut stats)?
         return Link { sock: sock, secure: false, tls: plain() }
     }
-    let roots = https.anchors(o.cacert) else |_| { return Untrusted(copy o.cacert) }
+    let trust = https.source(o.cacert)
+    if trust == "" { return Unbundled }
+    let roots = https.anchors(trust) else |_| { return Untrusted(copy trust) }
     let seed = https.entropy(64) else |_| { return io }
     var sock = connect(endpoint, o, mut stats)?
     if stats.until.ms > 0 {
