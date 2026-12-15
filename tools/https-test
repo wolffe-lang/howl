@@ -58,7 +58,7 @@ EXT = """[leaf]
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:{name}
+subjectAltName = {san}
 """
 
 
@@ -94,12 +94,14 @@ def make_pki(pki):
         'wrong': ('other.test', None),
         'expired': ('localhost', ('20200101000000Z', '20210101000000Z')),
         'future': ('localhost', ('20900101000000Z', '20910101000000Z')),
+        'ip': ('127.0.0.1', None),
     }
     for leaf, (name, window) in leaves.items():
         run(OPENSSL, 'ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', f'{leaf}.key', cwd=pki)
         run(OPENSSL, 'req', '-config', str(config(name)), '-new', '-key', f'{leaf}.key', '-out', f'{leaf}.csr',
             '-subj', f'/CN={name}', cwd=pki)
-        (pki / f'{leaf}.ext').write_text(EXT.format(name=name))
+        san = f'IP:{name}' if leaf == 'ip' else f'DNS:{name}'
+        (pki / f'{leaf}.ext').write_text(EXT.format(san=san))
         dates = ['-startdate', window[0], '-enddate', window[1]] if window else ['-days', '3650']
         run(OPENSSL, 'ca', '-batch', '-config', str(cnf), '-name', 'd', '-cert', 'root.pem', '-keyfile', 'root.key',
             '-in', f'{leaf}.csr', '-out', f'{leaf}.pem', '-notext', '-extfile', f'{leaf}.ext', '-extensions', 'leaf',
@@ -273,18 +275,21 @@ def compare_oracle(pki, work, leaf, argv_for, code, phrase):
 
 class Listener:
     """A keep-alive HTTP/1.1 listener on 127.0.0.1: 'tls', 'plain', or 'dual' (TLS when a
-    connection's first byte is a handshake record, 0x16, else cleartext). Each connection's
-    kind and requests are recorded in accept order. `routes` maps a path to a status and a
+    connection's first byte is a handshake record, 0x16, else cleartext); 'tls:LEAF' serves
+    another leaf than 'good'. Each connection's kind and requests (with their bodies, by
+    Content-Length) are recorded in accept order. `routes` maps a path to a status and a
     Location; any other path answers 200 with a body naming the connection's kind and path."""
 
     def __init__(self, pki, mode):
+        mode, _, leaf = mode.partition(':')
+        leaf = leaf or 'good'
         self.mode = mode
         self.ctx = None
         if mode != 'plain':
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             self.ctx.minimum_version = ssl.TLSVersion.TLSv1_3
             self.ctx.maximum_version = ssl.TLSVersion.TLSv1_3
-            self.ctx.load_cert_chain(str(pki / 'good.pem'), str(pki / 'good.key'))
+            self.ctx.load_cert_chain(str(pki / f'{leaf}.pem'), str(pki / f'{leaf}.key'))
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(('127.0.0.1', 0))
@@ -326,7 +331,18 @@ class Listener:
                         return
                     got += chunk
                 head, got = got.split(b'\r\n\r\n', 1)
-                record['requests'].append(head + b'\r\n\r\n')
+                length = 0
+                for line in head.split(b'\r\n')[1:]:
+                    key, _, value = line.partition(b':')
+                    if key.strip().lower() == b'content-length':
+                        length = int(value.strip())
+                while len(got) < length:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    got += chunk
+                record['requests'].append(head + b'\r\n\r\n' + got[:length])
+                got = got[length:]
                 path = head.split(b' ')[1].decode()
                 if path in self.routes:
                     status, location = self.routes[path]
@@ -343,7 +359,8 @@ class Listener:
 
     def seen(self):
         with self.lock:
-            return [(c['kind'], [ua_free(r) for r in c['requests']]) for c in self.conns]
+            return [(c['kind'], [ua_free(r) for r in c['requests'] if not r.startswith(b'ended: ')])
+                    for c in self.conns]
 
     def close(self):
         self.stop = True
@@ -398,13 +415,131 @@ CHAIN_ROWS = [
 ]
 
 
+def post(path, host):
+    return (f'POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: -\r\nAccept: */*\r\nContent-Length: 3\r\n'
+            'Content-Type: application/x-www-form-urlencoded\r\n\r\nx=1').encode()
+
+
+HOPS_OUT = '%{num_redirects} %{num_connects} %{url_effective}\\n'
+NAME_MISMATCH = b"curl: (60) SSL: no alternative certificate subject name matches target hostname 'localhost'\n"
+NO_ISSUER = b'curl: (60) SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)\n'
+
+# Redirects into https (docs/HTTPS.md, "Redirects into https"). A, B: TLS for localhost;
+# W: TLS for other.test only; I: TLS for the address 127.0.0.1; C: cleartext; D: both.
+CHAIN_ROWS += [
+    dict(name='https-redir-http-to-https', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('C', '/go', 302, f'https://localhost:{P["A"]}/fetch')],
+         argv=lambda P: ['-L', '-w', REDIRECT_OUT, f'http://127.0.0.1:{P["C"]}/go'],
+         stdout=lambda P: b'tls /fetch\n1 2 https https://localhost:%d/fetch\n' % P['A'],
+         seen=lambda P: {'A': [('tls', [get('/fetch', f'localhost:{P["A"]}')])],
+                         'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
+    # howl keeps no HTTPS connection, so each hop is its own; curl carries both on one.
+    dict(name='https-redir-same-origin', listeners={'A': 'tls'},
+         redirects=lambda P: [('A', '/go', 302, '/fetch')],
+         argv=lambda P: ['-L', f'https://localhost:{P["A"]}/go'],
+         stdout=lambda P: b'tls /fetch\n',
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')]),
+                               ('tls', [get('/fetch', f'localhost:{P["A"]}')])]},
+         curl=dict(seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}'),
+                                                  get('/fetch', f'localhost:{P["A"]}')])]})),
+    dict(name='https-redir-other-port', listeners={'A': 'tls', 'B': 'tls'},
+         redirects=lambda P: [('A', '/go', 302, f'https://localhost:{P["B"]}/fetch')],
+         argv=lambda P: ['-L', '-w', HOPS_OUT, f'https://localhost:{P["A"]}/go'],
+         stdout=lambda P: b'tls /fetch\n1 2 https://localhost:%d/fetch\n' % P['B'],
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])],
+                         'B': [('tls', [get('/fetch', f'localhost:{P["B"]}')])]}),
+    dict(name='https-redir-wrong-name', listeners={'A': 'tls', 'W': 'tls:wrong'},
+         redirects=lambda P: [('A', '/go', 302, f'https://localhost:{P["W"]}/fetch')],
+         argv=lambda P: ['-L', '-w', HOPS_OUT, f'https://localhost:{P["A"]}/go'],
+         code=60, stderr=b'(60) ' + verdict('name_mismatch'),
+         stdout=lambda P: b'1 2 https://localhost:%d/fetch\n' % P['W'],
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])], 'W': [('tls', [])]},
+         curl=dict(stderr_prefix=NAME_MISMATCH)),
+    dict(name='https-redir-max', listeners={'A': 'tls', 'B': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('C', '/go', 302, f'https://localhost:{P["A"]}/two'),
+                              ('A', '/two', 302, f'https://localhost:{P["B"]}/fetch')],
+         argv=lambda P: ['-L', '--max-redirs', '1', '-w', '%{num_redirects} %{url_effective} %{redirect_url}\\n',
+                         f'http://127.0.0.1:{P["C"]}/go'],
+         code=47, stderr=b'(47) Maximum (1) redirects followed\n',
+         stdout=lambda P: b'1 https://localhost:%d/two https://localhost:%d/fetch\n' % (P['A'], P['B']),
+         seen=lambda P: {'A': [('tls', [get('/two', f'localhost:{P["A"]}')])], 'B': [],
+                         'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
+    dict(name='https-redir-loop', listeners={'A': 'tls'},
+         redirects=lambda P: [('A', '/loop', 302, '/loop')],
+         argv=lambda P: ['-L', '--max-redirs', '2', f'https://localhost:{P["A"]}/loop'],
+         code=47, stderr=b'(47) Maximum (2) redirects followed\n', stdout=lambda P: b'',
+         seen=lambda P: {'A': [('tls', [get('/loop', f'localhost:{P["A"]}')])] * 3},
+         curl=dict(seen=lambda P: {'A': [('tls', [get('/loop', f'localhost:{P["A"]}')] * 3)]})),
+    dict(name='https-redir-private-fields-to-https', listeners={'D': 'dual'},
+         redirects=lambda P: [('D', '/go', 302, f'https://localhost:{P["D"]}/fetch')],
+         argv=lambda P: [*PRIVATE, '-L', f'http://localhost:{P["D"]}/go'],
+         stdout=lambda P: b'tls /fetch\n',
+         seen=lambda P: {'D': [('plain', [get('/go', f'localhost:{P["D"]}', PRIVATE_FIELDS)]),
+                               ('tls', [get('/fetch', f'localhost:{P["D"]}')])]}),
+    dict(name='https-redir-post-307', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('C', '/go', 307, f'https://localhost:{P["A"]}/fetch')],
+         argv=lambda P: ['-L', '-d', 'x=1', f'http://127.0.0.1:{P["C"]}/go'],
+         stdout=lambda P: b'tls /fetch\n',
+         seen=lambda P: {'A': [('tls', [post('/fetch', f'localhost:{P["A"]}')])],
+                         'C': [('plain', [post('/go', f'127.0.0.1:{P["C"]}')])]}),
+    dict(name='https-redir-include', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('C', '/go', 302, f'https://localhost:{P["A"]}/fetch')],
+         argv=lambda P: ['-L', '-i', f'http://127.0.0.1:{P["C"]}/go'],
+         stdout=lambda P: (b'HTTP/1.1 302 Moved\r\nLocation: https://localhost:%d/fetch\r\nContent-Length: 6\r\n\r\n'
+                           b'HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\ntls /fetch\n' % P['A']),
+         seen=lambda P: {'A': [('tls', [get('/fetch', f'localhost:{P["A"]}')])],
+                         'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
+    dict(name='https-redir-scheme-upper', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('C', '/go', 302, f'HTTPS://localhost:{P["A"]}/fetch')],
+         argv=lambda P: ['-L', '-w', '%{url_effective}\\n', f'http://127.0.0.1:{P["C"]}/go'],
+         stdout=lambda P: b'tls /fetch\nhttps://localhost:%d/fetch\n' % P['A'],
+         seen=lambda P: {'A': [('tls', [get('/fetch', f'localhost:{P["A"]}')])],
+                         'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
+    dict(name='https-redir-scheme-relative', listeners={'A': 'tls', 'B': 'tls'},
+         redirects=lambda P: [('A', '/go', 302, f'//localhost:{P["B"]}/fetch')],
+         argv=lambda P: ['-L', '-w', '%{url_effective}\\n', f'https://localhost:{P["A"]}/go'],
+         stdout=lambda P: b'tls /fetch\nhttps://localhost:%d/fetch\n' % P['B'],
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])],
+                         'B': [('tls', [get('/fetch', f'localhost:{P["B"]}')])]}),
+    dict(name='https-redir-not-followed', listeners={'A': 'tls', 'C': 'plain'},
+         redirects=lambda P: [('C', '/go', 302, f'https://localhost:{P["A"]}/fetch')],
+         argv=lambda P: ['-w', '%{redirect_url}\\n', f'http://127.0.0.1:{P["C"]}/go'],
+         stdout=lambda P: b'moved\nhttps://localhost:%d/fetch\n' % P['A'],
+         seen=lambda P: {'A': [], 'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
+    dict(name='https-scheme-writeout', listeners={'A': 'tls'}, redirects=lambda P: [],
+         argv=lambda P: ['-w', '%{scheme} %{url.scheme} %{urle.scheme}\\n', f'https://localhost:{P["A"]}/fetch'],
+         stdout=lambda P: b'tls /fetch\nhttps https https\n',
+         seen=lambda P: {'A': [('tls', [get('/fetch', f'localhost:{P["A"]}')])]}),
+    # Refused by name (docs/HTTPS.md), beside what the reference does.
+    dict(name='https-redir-ip-host', listeners={'A': 'tls', 'I': 'tls:ip'},
+         redirects=lambda P: [('A', '/go', 302, f'https://127.0.0.1:{P["I"]}/fetch')],
+         argv=lambda P: ['-L', f'https://localhost:{P["A"]}/go'],
+         code=2, stderr=b'not yet implemented: an IP address as an https host\n', stdout=lambda P: b'',
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])], 'I': []},
+         curl=dict(code=0, stderr=b'', stdout=lambda P: b'tls /fetch\n',
+                   seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')])],
+                                   'I': [('tls', [get('/fetch', f'127.0.0.1:{P["I"]}')])]})),
+    dict(name='https-redir-no-cacert', listeners={'A': 'tls', 'C': 'plain'}, cacert=False,
+         redirects=lambda P: [('C', '/go', 302, f'https://localhost:{P["A"]}/fetch')],
+         argv=lambda P: ['-L', f'http://127.0.0.1:{P["C"]}/go'],
+         code=2, stderr=b'not yet implemented: https without --cacert\n', stdout=lambda P: b'',
+         seen=lambda P: {'A': [], 'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]},
+         curl=dict(code=60, stderr_prefix=NO_ISSUER,
+                   seen=lambda P: {'A': [('tls', [])], 'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]})),
+]
+
 def chain_take(pki, work, row, program, alias, extra):
-    """One program's run of a chain row on fresh listeners; the problems found."""
+    """One program's run of a chain row on fresh listeners; the problems found. A row gives
+    exit `code` (0), howl's diagnostic after "NAME: " as `stderr`, and may omit --cacert;
+    its `curl` entry replaces any of code, stdout, stderr (or a `stderr_prefix`) and seen for
+    the reference, where the two programs are expected to differ."""
+    want_of = dict(row, **row.get('curl', {})) if alias == 'curl' else row
     listeners = {k: Listener(pki, mode) for k, mode in row['listeners'].items()}
     P = {k: v.port for k, v in listeners.items()}
     for key, path, status, target in row['redirects'](P):
         listeners[key].routes[path] = (status, target)
-    argv = [*extra, '-q', '-sS', '--cacert', 'pki/root.pem', *row['argv'](P)]
+    trust = ['--cacert', 'pki/root.pem'] if row.get('cacert', True) else []
+    argv = [*extra, '-q', '-sS', *trust, *row['argv'](P)]
     try:
         got = invoke(program, alias, work, argv)
     except subprocess.TimeoutExpired:
@@ -413,12 +548,16 @@ def chain_take(pki, work, row, program, alias, extra):
     for v in listeners.values():
         v.close()
     problems = []
-    want = (0, row['stdout'](P), b'')
-    if got != want:
+    said = want_of.get('stderr', b'')
+    want = (want_of.get('code', 0), want_of['stdout'](P), alias.encode() + b': ' + said if said else b'')
+    if 'stderr_prefix' in want_of:
+        if got[:2] != want[:2] or not got[2].startswith(want_of['stderr_prefix']):
+            problems.append(f'{alias} {got!r} want {want[:2]!r} and stderr from {want_of["stderr_prefix"]!r}')
+    elif got != want:
         problems.append(f'{alias} {got!r} want {want!r}')
     seen = {k: v.seen() for k, v in listeners.items()}
-    if seen != row['seen'](P):
-        problems.append(f'{alias} connections {seen!r} want {row["seen"](P)!r}')
+    if seen != want_of['seen'](P):
+        problems.append(f'{alias} connections {seen!r} want {want_of["seen"](P)!r}')
     return problems
 
 
