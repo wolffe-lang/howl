@@ -1,5 +1,5 @@
 Not yet implemented; these are not passing or skipped agreement cases.
-TLS options other than --cacert, and the HTTPS limits docs/HTTPS.md lists; HTTP/2; compression; -T . (refused by name);
+TLS options other than --cacert, SSL_CERT_DIR (refused by name), TLS 1.2, and the HTTPS limits docs/HTTPS.md lists; HTTP/2; compression; -T . (refused by name);
 credentials in a redirect target (refused by name); authentication, cookies,
 proxies and IPv6;
 the options not in the option table (each refused by name); parallel transfers.
