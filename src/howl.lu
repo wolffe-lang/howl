@@ -49,6 +49,12 @@ fn hex(n: int) -> str {
     out
 }
 
+/// The scheme of a URL as the write-out prints it: `https`, else `http` (the
+/// only other scheme a transfer reaches, and the answer for an empty URL).
+fn scheme_of(text: str) -> str {
+    if text.lower().starts_with("https:") then "https" else "http"
+}
+
 fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "http_code" || key == "response_code" {
         if r.status < 10 { return "00{r.status}" }
@@ -71,7 +77,8 @@ fn value(key: str, r: http1.Result, address: str, file: str) -> str {
     if key == "urlnum" { return "{r.urlnum}" }
     if key == "redirect_url" { return copy r.redirect }
     if key == "num_redirects" { return "{r.redirects}" }
-    if key == "scheme" || key == "url.scheme" || key == "urle.scheme" { return "http" }
+    if key == "scheme" || key == "urle.scheme" { return scheme_of(r.effective) }
+    if key == "url.scheme" { return scheme_of(address) }
     assert(false, "write-out dispatch must follow option preflight")
     ""
 }
