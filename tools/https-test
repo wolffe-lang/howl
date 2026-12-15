@@ -178,11 +178,13 @@ def clean_env(home):
     return env
 
 
-def invoke(program, alias, work, argv, timeout=120):
+def invoke(program, alias, work, argv, timeout=120, extra_env=None):
     exe = work / alias
     if not exe.exists():
         exe.symlink_to(program)
-    p = subprocess.run([str(exe), *argv], cwd=work, env=clean_env(work / 'home'), input=b'',
+    env = clean_env(work / 'home')
+    env.update(extra_env or {})
+    p = subprocess.run([str(exe), *argv], cwd=work, env=env, input=b'',
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     return p.returncode, p.stdout, p.stderr
 
@@ -210,11 +212,12 @@ ROWS = [
     ('https-unusable-bundle', 'good', 'garbage.pem', 'localhost', 77,
      b'(77) error adding trust anchors from file: pki/garbage.pem\n',
      'error adding trust anchors from file: pki/garbage.pem', False),
-    ('https-no-cacert', 'good', None, 'localhost', 2, b'not yet implemented: https without --cacert\n', None, False),
+    ('https-default-store', 'good', None, 'localhost', 60, b'(60) ' + verdict('issuer_mismatch'),
+     'SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)', True),
     ('https-ip-host', 'good', 'root.pem', '127.0.0.1', 2,
      b'not yet implemented: an IP address as an https host\n', None, False),
 ]
-CURL_SKIPS = {'https-no-cacert', 'https-ip-host'}  # deliberate refusals: curl would fetch
+CURL_SKIPS = {'https-ip-host'}  # a deliberate refusal: curl would fetch
 
 
 def rows(pki, work):
@@ -276,19 +279,20 @@ def compare_oracle(pki, work, leaf, argv_for, code, phrase):
 class Listener:
     """A keep-alive HTTP/1.1 listener on 127.0.0.1: 'tls', 'plain', or 'dual' (TLS when a
     connection's first byte is a handshake record, 0x16, else cleartext); 'tls:LEAF' serves
-    another leaf than 'good'. Each connection's kind and requests (with their bodies, by
+    another leaf than 'good', and 'tls12' speaks TLS 1.2 only. Each connection's kind and requests (with their bodies, by
     Content-Length) are recorded in accept order. `routes` maps a path to a status and a
     Location; any other path answers 200 with a body naming the connection's kind and path."""
 
     def __init__(self, pki, mode):
         mode, _, leaf = mode.partition(':')
         leaf = leaf or 'good'
-        self.mode = mode
+        version = ssl.TLSVersion.TLSv1_2 if mode == 'tls12' else ssl.TLSVersion.TLSv1_3
+        self.mode = 'tls' if mode == 'tls12' else mode
         self.ctx = None
         if mode != 'plain':
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            self.ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-            self.ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+            self.ctx.minimum_version = version
+            self.ctx.maximum_version = version
             self.ctx.load_cert_chain(str(pki / f'{leaf}.pem'), str(pki / f'{leaf}.key'))
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -522,15 +526,60 @@ CHAIN_ROWS += [
     dict(name='https-redir-no-cacert', listeners={'A': 'tls', 'C': 'plain'}, cacert=False,
          redirects=lambda P: [('C', '/go', 302, f'https://localhost:{P["A"]}/fetch')],
          argv=lambda P: ['-L', f'http://127.0.0.1:{P["C"]}/go'],
-         code=2, stderr=b'not yet implemented: https without --cacert\n', stdout=lambda P: b'',
-         seen=lambda P: {'A': [], 'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]},
-         curl=dict(code=60, stderr_prefix=NO_ISSUER,
-                   seen=lambda P: {'A': [('tls', [])], 'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]})),
+         code=60, stderr=b'(60) ' + verdict('issuer_mismatch'), stdout=lambda P: b'',
+         seen=lambda P: {'A': [('tls', [])], 'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]},
+         curl=dict(stderr_prefix=NO_ISSUER)),
+]
+
+
+def fetched(P):
+    return {'A': [('tls', [get('/fetch', f'localhost:{P["A"]}')])]}
+
+
+def refused(P):
+    return {'A': [('tls', [])]}
+
+
+def untouched(P):
+    return {'A': []}
+
+
+ISSUER = b'(60) ' + verdict('issuer_mismatch')
+
+# Trust without --cacert (docs/HTTPS.md, "Where trust comes from"), and the TLS 1.2 row.
+TRUST = dict(listeners={'A': 'tls'}, redirects=lambda P: [], cacert=False,
+             argv=lambda P: [f'https://localhost:{P["A"]}/fetch'])
+CHAIN_ROWS += [
+    dict(TRUST, name='https-env-curl-ca-bundle', env={'CURL_CA_BUNDLE': 'pki/root.pem'},
+         stdout=lambda P: b'tls /fetch\n', seen=fetched),
+    dict(TRUST, name='https-env-ssl-cert-file', env={'SSL_CERT_FILE': 'pki/root.pem'},
+         stdout=lambda P: b'tls /fetch\n', seen=fetched),
+    dict(TRUST, name='https-env-precedence', env={'CURL_CA_BUNDLE': 'pki/other.pem', 'SSL_CERT_FILE': 'pki/root.pem'},
+         code=60, stderr=ISSUER, stdout=lambda P: b'', seen=refused, curl=dict(stderr_prefix=NO_ISSUER)),
+    dict(TRUST, name='https-env-cli-wins', cacert=True, env={'CURL_CA_BUNDLE': 'pki/other.pem'},
+         stdout=lambda P: b'tls /fetch\n', seen=fetched),
+    dict(TRUST, name='https-env-empty-skipped', env={'CURL_CA_BUNDLE': '', 'SSL_CERT_FILE': 'pki/root.pem'},
+         stdout=lambda P: b'tls /fetch\n', seen=fetched),
+    # The reference's phrase for a variable's file is recorded by the first hosted run; its exit is checked.
+    dict(TRUST, name='https-env-missing', env={'CURL_CA_BUNDLE': 'pki/missing.pem'},
+         code=77, stderr=b'(77) error adding trust anchors from file: pki/missing.pem\n', stdout=lambda P: b'',
+         seen=untouched, curl=dict(stderr_prefix=b'curl: (77) ', seen=refused)),
+    dict(TRUST, name='https-env-garbage', env={'CURL_CA_BUNDLE': 'pki/garbage.pem'},
+         code=77, stderr=b'(77) error adding trust anchors from file: pki/garbage.pem\n', stdout=lambda P: b'',
+         seen=untouched, curl=dict(stderr_prefix=b'curl: (77) ', seen=refused)),
+    dict(TRUST, name='https-ssl-cert-dir-refused', env={'SSL_CERT_DIR': 'pki'},
+         code=2, stderr=b'not yet implemented: SSL_CERT_DIR\n', stdout=lambda P: b'', seen=untouched,
+         curl=dict(code=60, stderr_prefix=NO_ISSUER, seen=refused)),
+    dict(name='https-tls12-only', listeners={'A': 'tls12'}, redirects=lambda P: [],
+         argv=lambda P: [f'https://localhost:{P["A"]}/fetch'],
+         code=35, stderr=b'(35) TLS handshake failed: handshake_failure\n', stdout=lambda P: b'', seen=refused,
+         curl=dict(code=0, stderr=b'', stdout=lambda P: b'tls /fetch\n', seen=fetched)),
 ]
 
 def chain_take(pki, work, row, program, alias, extra):
     """One program's run of a chain row on fresh listeners; the problems found. A row gives
-    exit `code` (0), howl's diagnostic after "NAME: " as `stderr`, and may omit --cacert;
+    exit `code` (0), howl's diagnostic after "NAME: " as `stderr`, may omit --cacert and add
+    `env` (the trust variables);
     its `curl` entry replaces any of code, stdout, stderr (or a `stderr_prefix`) and seen for
     the reference, where the two programs are expected to differ."""
     want_of = dict(row, **row.get('curl', {})) if alias == 'curl' else row
@@ -541,7 +590,7 @@ def chain_take(pki, work, row, program, alias, extra):
     trust = ['--cacert', 'pki/root.pem'] if row.get('cacert', True) else []
     argv = [*extra, '-q', '-sS', *trust, *row['argv'](P)]
     try:
-        got = invoke(program, alias, work, argv)
+        got = invoke(program, alias, work, argv, extra_env=row.get('env'))
     except subprocess.TimeoutExpired:
         got = ('timeout', b'', b'')
     time.sleep(0.05)
