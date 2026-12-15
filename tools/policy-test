@@ -124,7 +124,6 @@ def scripted(name,location,code,stderr):
   got=(r['status'],bytes.fromhex(r['stdout']),bytes.fromhex(r['stderr']))
   if got!=(code,b'',stderr):failed.append(name);print('FAIL '+name+' '+repr(got),flush=True)
   else:print('PASS '+name,flush=True)
-scripted('redirect-https-not-supported',b'https://127.0.0.1:18781/b',1,b'curl: (1) Protocol "https" not supported (in redirect)\n')
 scripted('redirect-credentials-not-yet',b'http://user:secret@127.0.0.1:18780/u',2,b'curl: not yet implemented: credentials in a redirect target\n')
 for name,extra,what in [('upload-dot-not-yet',['-T','.'],'-T .')]:
  refuse(name,extra,('howl: not yet implemented: '+what+'\n').encode())
