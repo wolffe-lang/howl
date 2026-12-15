@@ -429,10 +429,6 @@ fn fetch(
         }
         // A redirect target meets the first URL's refusals by name, before any
         // connection to it (docs/HTTPS.md); the first URL met them in `one`.
-        if endpoint.secure && o.cacert == "" {
-            eprint("{options.program()}: not yet implemented: https without --cacert")
-            return 2
-        }
         if endpoint.secure && https.ip_literal(endpoint.host) {
             eprint("{options.program()}: not yet implemented: an IP address as an https host")
             return 2
