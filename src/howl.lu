@@ -347,6 +347,10 @@ fn exchange(
             diagnostic(o, 77, "error adding trust anchors from file: {path}")
             code = 77
         },
+        Unbundled => {
+            diagnostic(o, 77, "no CA certificate bundle found; name one with --cacert")
+            code = 77
+        },
         _ => { diagnostic(o, 56, "Failure in receiving network data"); code = 56 },
     }
     code
@@ -429,8 +433,8 @@ fn fetch(
         }
         // A redirect target meets the first URL's refusals by name, before any
         // connection to it (docs/HTTPS.md); the first URL met them in `one`.
-        if endpoint.secure && o.cacert == "" {
-            eprint("{options.program()}: not yet implemented: https without --cacert")
+        if endpoint.secure && o.cacert == "" && https.cert_dir_set() {
+            eprint("{options.program()}: not yet implemented: SSL_CERT_DIR")
             return 2
         }
         if endpoint.secure && https.ip_literal(endpoint.host) {
@@ -546,8 +550,8 @@ fn one(
             if o.writeout != "" { writeout(o.writeout, none, address, "") }
             return Outcome { code: 3, stop: true }
         }
-        if parsed.secure && o.cacert == "" {
-            eprint("{options.program()}: not yet implemented: https without --cacert")
+        if parsed.secure && o.cacert == "" && https.cert_dir_set() {
+            eprint("{options.program()}: not yet implemented: SSL_CERT_DIR")
             return Outcome { code: 2, stop: true }
         }
         if parsed.secure && https.ip_literal(parsed.host) {
