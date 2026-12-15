@@ -433,10 +433,6 @@ fn fetch(
             eprint("{options.program()}: not yet implemented: https without --cacert")
             return 2
         }
-        if endpoint.secure && https.ip_literal(endpoint.host) {
-            eprint("{options.program()}: not yet implemented: an IP address as an https host")
-            return 2
-        }
         // Measured: a change of scheme alone, either way, leaves the first
         // URL's origin, as a change of host or port does (docs/HTTPS.md).
         hop.origin = same_origin(endpoint, start)
