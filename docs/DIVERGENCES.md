@@ -133,12 +133,15 @@ header order remain byte comparisons. No other request field is normalized.
 
 ## Redirect targets howl cannot follow yet
 
-`-L` to an `https://` target stops with exit 1 and
-`Protocol "https" not supported (in redirect)`: howl has no TLS yet, while the
-oracle starts a handshake. A target with user information stops with exit 2 and
+A target with user information stops with exit 2 and
 `not yet implemented: credentials in a redirect target`, without printing the
-credential; the oracle sends it as Basic authorization. Both are howl-only rows
-in `tools/policy-test` until those features land.
+credential; the oracle sends it as Basic authorization. An `https://` target is
+followed, but meets the refusals a first `https://` URL meets: without
+`--cacert`, or with an IP-address host, it stops with exit 2 and the same
+`not yet implemented` line before any connection to it, where the oracle starts
+a handshake (docs/HTTPS.md). Each has a howl-only row in `tools/policy-test` or
+a row in `tools/https-test` with the oracle's result beside it, until those
+features land.
 
 ## A Retry-After that ends exactly at the retry budget
 
