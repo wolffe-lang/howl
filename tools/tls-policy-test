@@ -94,11 +94,10 @@ with tempfile.TemporaryDirectory(prefix='tls-policy-',dir=root/'target') as d:
    ok=(r.returncode,r.stdout,r.stderr)==(code,out,err);streams_ok=streams_ok and ok
    check('tls-driver-'+command,ok,'invocation='+alias)
   check('tls-render-invocation-and-streams',streams_ok,'tier=process invocation='+alias)
- # Actual CLI still refuses these TLS options, and https without --cacert (docs/HTTPS.md).
+ # Actual CLI still refuses these TLS options (docs/HTTPS.md). https without --cacert now reads the
+ # trust variables or the system's bundle; tools/https-test holds those rows on loopback.
  howl=pathlib.Path(a.howl).resolve();exe=work/'actual-howl';exe.symlink_to(howl)
  for flag in ('--http2','--http2-prior-knowledge','--no-alpn','--insecure'):
   r=subprocess.run([str(exe),'-q','-sS',flag,'https://a.test/x'],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
   check('tls-cli-not-enabled-'+flag[2:],(r.returncode,r.stdout,r.stderr)==(2,b'',f'actual-howl: not yet implemented: {flag}\n'.encode()))
- r=subprocess.run([str(exe),'-q','-sS','https://a.test/x'],cwd=work,env=env,input=b'',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
- check('tls-cli-https-needs-cacert',(r.returncode,r.stdout,r.stderr)==(2,b'',b'actual-howl: not yet implemented: https without --cacert\n'))
 raise SystemExit(int(bool(failed)))
