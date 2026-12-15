@@ -2,6 +2,13 @@
 
 ## Unreleased — 2026-12-03
 
+- `-L` follows a redirect into `https://`, from `http://` or `https://`: each
+  hop opens its own TLS connection, certified by its own URL's host with the
+  `--cacert` anchors, and its refusals exit as a first URL's do. A target
+  without `--cacert` or with an IP-address host is refused by name before any
+  connection to it. `%{scheme}` and `%{urle.scheme}` print the effective URL's
+  scheme and `%{url.scheme}` the given URL's, so `https` for an `https://` URL.
+
 - An `https://` URL never takes a kept cleartext connection to the same
   host and port, and a redirect that changes only the scheme drops custom
   `Authorization`, `Cookie` and `Host` fields, as the reference does. Before,
