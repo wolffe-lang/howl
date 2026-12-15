@@ -1,5 +1,6 @@
 use std.base64
 use std.fs
+use std.os
 use std.time
 use std.x.tls.cert
 
@@ -56,10 +57,89 @@ pub fn anchors_of(text: str) -> List[byte] ! Trust {
     out
 }
 
-/// The anchors of a --cacert file.
+/// A DER bundle, its certificates' DER concatenated, as PAX ships Mozilla's
+/// set: every element must be one whole SEQUENCE (tag 0x30, a definite length
+/// of at most three bytes). None at all, or a cut or malformed element, is
+/// unusable. The bytes are the anchors as they stand.
+pub fn der_anchors(b: List[byte]) -> List[byte] ! Trust {
+    var at = 0, found = 0
+    while at < b.len {
+        if at + 2 > b.len { return unusable }
+        if b[at] != 48 as byte { return unusable }
+        let first = b[at + 1] as int
+        var length = first, head = 2
+        if first >= 128 {
+            let n = first - 128
+            if n < 1 || n > 3 || at + 2 + n > b.len { return unusable }
+            length = 0
+            for i in 0..n { length = length * 256 + b[at + 2 + i] as int }
+            head = 2 + n
+        }
+        if at + head + length > b.len { return unusable }
+        at = at + head + length
+        found += 1
+    }
+    if found == 0 { return unusable }
+    copy b
+}
+
+/// PAX's bundle, the one trust file read as DER (docs/HTTPS.md).
+pub fn pax_roots() -> str { "/etc/ssl/certs/ca-roots.der" }
+
+/// The anchors of a trust file: PAX's bundle as DER, any other file as PEM.
 pub fn anchors(path: str) -> List[byte] ! Trust {
+    if path == pax_roots() {
+        let b = fs.read_bytes(path) else |_| { return unusable }
+        return der_anchors(b)?
+    }
     let text = fs.read_text(path) else |_| { return unusable }
     anchors_of(text)?
+}
+
+/// The system's bundle files, in the order they are looked through, for the
+/// OS `std.os.name()` answers: macOS's one file, else the Linux distributions'
+/// places and PAX's DER bundle last (docs/HTTPS.md).
+pub fn candidates(os_name: str) -> List[str] {
+    if os_name == "macos" { return ["/etc/ssl/cert.pem"] }
+    [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+        "/etc/ssl/cert.pem",
+        pax_roots(),
+    ]
+}
+
+/// The first of `paths` that is a regular file (through a link), "" for none.
+pub fn first_file(paths: List[str]) -> str {
+    for path in paths { if fs.is_file(path) { return copy path } }
+    ""
+}
+
+/// The trust file named for a run: `cacert` when given, else CURL_CA_BUNDLE's,
+/// else SSL_CERT_FILE's, an empty value being skipped; "" when none names one.
+pub fn named(cacert: str, bundle: str, file: str) -> str {
+    if cacert != "" { return copy cacert }
+    if bundle != "" { return copy bundle }
+    copy file
+}
+
+/// The trust file this run reads (docs/HTTPS.md): the one named, else the
+/// system's bundle; "" when there is none.
+pub fn source(cacert: str) -> str {
+    let bundle = env_get("CURL_CA_BUNDLE") else ""
+    let file = env_get("SSL_CERT_FILE") else ""
+    let given = named(cacert, bundle, file)
+    if given != "" { return given }
+    first_file(candidates(os.name()))
+}
+
+/// Whether SSL_CERT_DIR names a directory of hashed certificates, which howl
+/// does not read yet: set and not empty.
+pub fn cert_dir_set() -> bool {
+    let dir = env_get("SSL_CERT_DIR") else ""
+    dir != ""
 }
 
 fn digits(s: str) -> int {
