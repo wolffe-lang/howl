@@ -2,6 +2,15 @@
 
 ## Unreleased — 2026-12-03
 
+- `https://` without `--cacert` trusts the file `CURL_CA_BUNDLE` names, else the
+  one `SSL_CERT_FILE` names (an empty variable skipped), else the system's
+  bundle: `/etc/ssl/cert.pem` on macOS; elsewhere the first present of the
+  Linux distributions' places, then PAX's DER bundle
+  `/etc/ssl/certs/ca-roots.der`. A named file that cannot be used exits 77 as
+  an unusable `--cacert` file does, no bundle at all exits 77 by name, and
+  `SSL_CERT_DIR` without `--cacert` is refused by name. A TLS 1.2-only server's
+  refusal, exit 35, is pinned beside the oracle's fetch.
+
 - `-L` follows a redirect into `https://`, from `http://` or `https://`: each
   hop opens its own TLS connection, certified by its own URL's host with the
   `--cacert` anchors, and its refusals exit as a first URL's do. A target
