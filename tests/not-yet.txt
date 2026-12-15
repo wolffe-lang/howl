@@ -1,7 +1,7 @@
 Not yet implemented; these are not passing or skipped agreement cases.
 TLS options other than --cacert, and the HTTPS limits docs/HTTPS.md lists; HTTP/2; compression; -T . (refused by name);
-https redirect targets and credentials in a redirect target (each refused by
-name); authentication, cookies, proxies and IPv6;
+credentials in a redirect target (refused by name); authentication, cookies,
+proxies and IPv6;
 the options not in the option table (each refused by name); parallel transfers.
 
 Measured against the oracle and not yet matched; no agreement row claims them:
@@ -9,8 +9,9 @@ Measured against the oracle and not yet matched; no agreement row claims them:
   notice. The bundled standard library exposes no separate resolver, so a
   lookup failure is not distinguished from other dial failures and name lookup
   is not inside --connect-timeout or -m's bounded socket I/O.
-- loc-https: a TLS handshake counted as connecting after a redirect. TLS
-  redirects are still refused by name; no timeout row claims that handshake.
+- loc-https: a TLS handshake counted as connecting after a redirect.
+  --connect-timeout bounds the TCP dial only (docs/HTTPS.md); no timeout row
+  claims the handshake after a redirect.
 - A config file line naming an option curl has and howl does not yet is
   refused by name before any connection, `not yet implemented: --verbose
   (cfg:1)`, in a -K file and in the default file alike, as such options are
