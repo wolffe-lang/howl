@@ -86,13 +86,16 @@ pub fn der_anchors(b: List[byte]) -> List[byte] ! Trust {
 /// PAX's bundle, the one trust file read as DER (docs/HTTPS.md).
 pub fn pax_roots() -> str { "/etc/ssl/certs/ca-roots.der" }
 
-/// The anchors of a trust file: PAX's bundle as DER, any other file as PEM.
-pub fn anchors(path: str) -> List[byte] ! Trust {
-    if path == pax_roots() {
-        let b = fs.read_bytes(path) else |_| { return unusable }
-        return der_anchors(b)?
-    }
-    let text = fs.read_text(path) else |_| { return unusable }
+/// A snapshot of a trust file. The pool key and a new handshake both use
+/// these bytes, even if another process replaces the file between the two.
+pub fn bundle(path: str) -> List[byte] ! Trust {
+    fs.read_bytes(path) else |_| { return unusable }
+}
+
+/// PAX's bundle is DER; any other file is PEM.
+pub fn bundle_anchors(path: str, bytes: List[byte]) -> List[byte] ! Trust {
+    if path == pax_roots() { return der_anchors(bytes)? }
+    let text = str_from_utf8(bytes) else |_| { return unusable }
     anchors_of(text)?
 }
 
@@ -125,14 +128,20 @@ pub fn named(cacert: str, bundle: str, file: str) -> str {
     copy file
 }
 
-/// The trust file this run reads (docs/HTTPS.md): the one named, else the
-/// system's bundle; "" when there is none.
-pub fn source(cacert: str) -> str {
+/// Trust provenance is part of the reuse key, even when two sources happen
+/// to name the same file.
+pub struct Source { path: str, kind: str }
+
+/// The trust file this run reads: the one named, else the system's bundle;
+/// the path is empty when there is none.
+pub fn source(cacert: str) -> Source {
     let bundle = env_get("CURL_CA_BUNDLE") else ""
     let file = env_get("SSL_CERT_FILE") else ""
     let given = named(cacert, bundle, file)
-    if given != "" { return given }
-    first_file(candidates(os.name()))
+    if cacert != "" { return Source { path: given, kind: "--cacert" } }
+    if bundle != "" { return Source { path: given, kind: "CURL_CA_BUNDLE" } }
+    if file != "" { return Source { path: given, kind: "SSL_CERT_FILE" } }
+    Source { path: first_file(candidates(os.name())), kind: "system" }
 }
 
 /// Whether SSL_CERT_DIR names a directory of hashed certificates, which howl

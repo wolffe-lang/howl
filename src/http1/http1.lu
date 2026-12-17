@@ -1,5 +1,6 @@
 use std.net
 use std.time
+use std.x.crypto.sha2
 use std.x.tls.client
 // RFC 9110/9112 framing; curl manual and recorded black-box cases.
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
@@ -95,6 +96,8 @@ pub struct Result {
     /// One monotonic start/end shared by the redirects of this retry attempt.
     began: time.Instant,
     until: time.Instant,
+    /// One stale HTTPS resend at most, across redirects and explicit retries.
+    tls_replayed: bool,
     /// Final body's known length for the timeout line; -1 until known.
     expected: int,
 }
@@ -122,6 +125,7 @@ pub fn empty() -> Result {
         urlnum: 0,
         began: time.Instant { ms: 0 },
         until: time.Instant { ms: 0 },
+        tls_replayed: false,
         expected: -1,
     }
 }
@@ -370,6 +374,10 @@ struct Wire {
     held: List[byte],
     fill: int,
     at: int,
+    /// Set on the first authenticated byte, even if the status line is cut short.
+    replied: bool,
+    /// The response framing was unambiguous enough to keep this TLS link.
+    framed: bool,
 }
 
 /// RFC 8446 5.1: a record's plaintext is at most 2^14 bytes.
@@ -431,6 +439,7 @@ fn read_bytes(mut s: Wire, max: int) -> List[byte] ! Errors {
             for i in 0..data.len { s.held[i] = data[i] }
             s.fill = data.len
             s.at = 0
+            s.replied = true
         }
         let n = if s.fill - s.at < max then s.fill - s.at else max
         let part = s.held[s.at..s.at + n]
@@ -626,6 +635,22 @@ fn chunk_length(bytes: List[byte]) -> int ! Errors {
     n
 }
 
+/// The body reader accepts extensions and other suffixes. Only a plain size
+/// line proves a boundary for a future TLS request; a long extension may
+/// have been truncated in the bounded prefix below.
+fn bare_chunk_size(line: List[byte]) -> bool {
+    let n = content_len(line)
+    if n == 0 || n == line.len { return false }
+    for i in 0..n {
+        let b = line[i] as int
+        let digit = b >= 48 && b <= 57
+        let lower = b >= 97 && b <= 102
+        let upper = b >= 65 && b <= 70
+        if !digit && !lower && !upper { return false }
+    }
+    true
+}
+
 /// Read a chunk-size line inside a chunked body; EOF there is an unfinished
 /// transfer. Measured: its length has no limit (a 16 MiB extension is read
 /// past), so only its first 64 bytes are kept, enough for the size and its
@@ -635,7 +660,10 @@ fn size_line(mut s: Wire) -> List[byte] ! Errors {
     loop {
         let b = chunk_octet(mut s)?
         if bytes.len < 64 { (mut bytes).push(b) }
-        if b == 10 as byte { return bytes }
+        if b == 10 as byte {
+            if s.secure && !bare_chunk_size(bytes) { s.framed = false }
+            return bytes
+        }
     }
     bytes
 }
@@ -643,12 +671,29 @@ fn size_line(mut s: Wire) -> List[byte] ! Errors {
 /// Read a trailer line; EOF there is an unfinished transfer, and one of
 /// TRAILER_LIMIT bytes or more is TrailerLong (measured).
 fn trailer_line(mut s: Wire) -> List[byte] ! Errors {
-    line(mut s, TRAILER_LIMIT) else |e| match e {
+    let field = line(mut s, TRAILER_LIMIT) else |e| match e {
         closed => { return Unfinished },
         timeout => { return timeout },
         LongField => { return TrailerLong },
         _ => { return io },
     }
+    if s.secure && content_len(field) > 0 && !valid_tls_trailer(field) { s.framed = false }
+    field
+}
+
+fn valid_tls_trailer(field: List[byte]) -> bool {
+    let n = content_len(field)
+    var colon = 0
+    for i in 0..n {
+        let b = field[i] as int
+        if b == 58 { colon = i; break }
+        let digit = b >= 48 && b <= 57
+        let letter = b >= 65 && b <= 90 || b >= 97 && b <= 122
+        if !digit && !letter && b != 45 && b != 95 { return false }
+    }
+    if colon == 0 { return false }
+    let name = (str_from_utf8(field[0..colon]) else "").lower()
+    name != "content-length" && name != "transfer-encoding"
 }
 
 /// Read one byte inside a chunked body; EOF there is an unfinished transfer.
@@ -957,72 +1002,139 @@ fn send_body(
     if size == -1 { write_bytes(mut s, "0\r\n\r\n".bytes())? }
 }
 
-/// A connection a reply left open, kept for a later request to the same
-/// scheme, host spelling and port.
+/// The fixed TLS policy still belongs in the key: it must match if howl
+/// later accepts a different minimum version or a verification switch.
+struct TrustKey {
+    kind: str,
+    path: str,
+    digest: str,
+    minimum: int,
+    verify: bool,
+}
+
+struct TrustFile { key: TrustKey, bytes: List[byte] }
+
+fn trust_file(endpoint: url.Endpoint, o: options.Options) -> TrustFile ! Errors {
+    if !endpoint.secure {
+        return TrustFile {
+            key: TrustKey { kind: "", path: "", digest: "", minimum: 0, verify: false },
+            bytes: List[byte](),
+        }
+    }
+    let source = https.source(o.cacert)
+    if source.path == "" { return Unbundled }
+    let bytes = https.bundle(source.path) else |_| { return Untrusted(copy source.path) }
+    let digest = sha2.to_hex(sha2.sum256(bytes))
+    TrustFile {
+        key: TrustKey {
+            kind: copy source.kind,
+            path: copy source.path,
+            digest: digest,
+            minimum: 13,
+            verify: true,
+        },
+        bytes: bytes,
+    }
+}
+
+fn same_trust(a: TrustKey, b: TrustKey) -> bool {
+    a.kind == b.kind &&
+        a.path == b.path &&
+        a.digest == b.digest &&
+        a.minimum == b.minimum &&
+        a.verify == b.verify
+}
+
+/// A connection a reply left open. Only direct routes are supported. Its
+/// URL host also serves as the TLS verification name. The client holds the
+/// current record sequence numbers as well as its keys and descriptor.
 pub struct Kept {
-    /// Whether it carries TLS: an https request never takes a cleartext
-    /// connection, nor an http request a TLS one (measured, docs/HTTPS.md).
     secure: bool,
     host: str,
     port: int,
-    /// The HTTP version of the last reply on it; measured: after an HTTP/1.0
-    /// reply the next request on the connection says HTTP/1.0 too.
     version: str,
+    trust: TrustKey,
     sock: net.Socket,
+    tls: client.Client,
 }
 
 /// No connection kept yet.
 pub fn pool() -> List[Kept] { List[Kept]() }
 
 /// Take the kept connection at `at` out of the pool.
-fn unpool(mut pool: List[Kept], at: int) -> net.Socket {
-    let s = copy pool[at].sock
+fn unpool(mut pool: List[Kept], at: int) -> Link {
+    let sock = copy pool[at].sock
+    let secure = pool[at].secure
+    let tls = copy pool[at].tls
     var rest = List[Kept]()
     for i in 0..pool.len { if i != at { (mut rest).push(copy pool[i]) } }
     pool = copy rest
-    s
+    Link { sock: sock, secure: secure, tls: tls }
+}
+
+/// Close exactly once. TLS close owns the descriptor even if its alert
+/// could not be sent; on an untrusted or dead stream, just close the fd.
+fn end_link(take link: Link, graceful: bool) {
+    let Link { sock, secure, tls } = link
+    if secure && graceful {
+        client.close(take tls) else |_| {}
+    } else {
+        net.close(take sock) else |_| {}
+    }
 }
 
 /// Close every kept connection.
 pub fn close_all(mut pool: List[Kept]) {
     while pool.len > 0 {
-        let s = unpool(mut pool, 0)
-        net.close(take s) else |_| {}
+        let link = unpool(mut pool, 0)
+        end_link(take link, true)
     }
 }
 
-/// The place of a usable kept connection for `endpoint`'s scheme, host and
-/// port, -1 when none. Measured: one that has become readable, because the
-/// server closed it or sent bytes no request asked for, is not used; it is
-/// closed and dropped.
-fn idle(mut pool: List[Kept], endpoint: url.Endpoint) -> int {
+/// A readable descriptor can hold EOF or bytes the request did not ask
+/// for. The TLS reader cannot classify a pending record without reading
+/// on, so even an idle post-handshake record makes this link ineligible.
+fn quiet(fd: int) -> bool {
+    var set = List[int]()
+    (mut set).push(fd)
+    let ready = net.wait(set, 0) else |_| { return false }
+    ready.len == 0
+}
+
+/// The usable idle connection with the same origin and verification intent.
+fn idle(mut pool: List[Kept], endpoint: url.Endpoint, key: TrustKey) -> int {
     var i = 0
     while i < pool.len {
         let same = pool[i].secure == endpoint.secure
         if same && pool[i].host == endpoint.host && pool[i].port == endpoint.port {
-            var set = List[int]()
-            (mut set).push(pool[i].sock.fd)
-            let ready = net.wait(set, 0) else List[int]()
-            if ready.len == 0 { return i }
-            let dead = unpool(mut pool, i)
-            net.close(take dead) else |_| {}
-            continue
+            let intent = if endpoint.secure then same_trust(copy pool[i].trust, key) else true
+            if intent {
+                if quiet(pool[i].sock.fd) { return i }
+                let dead = unpool(mut pool, i)
+                end_link(take dead, false)
+                continue
+            }
         }
         i += 1
     }
     -1
 }
 
-/// Open a new connection, counted for %{num_connects}; for https, shake TLS
-/// on it before anything is written (docs/HTTPS.md).
-fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> Link ! Errors {
+/// Open a new connection, counted for %{num_connects}; for https, verify
+/// with exactly the trust snapshot that decided whether reuse was possible.
+fn dial(
+    endpoint: url.Endpoint,
+    o: options.Options,
+    trust: TrustFile,
+    mut stats: Result,
+) -> Link ! Errors {
     if !endpoint.secure {
         let sock = connect(endpoint, o, mut stats)?
         return Link { sock: sock, secure: false, tls: plain() }
     }
-    let trust = https.source(o.cacert)
-    if trust == "" { return Unbundled }
-    let roots = https.anchors(trust) else |_| { return Untrusted(copy trust) }
+    let roots = https.bundle_anchors(trust.key.path, trust.bytes) else |_| {
+        return Untrusted(copy trust.key.path)
+    }
     let seed = https.entropy(64) else |_| { return io }
     var sock = connect(endpoint, o, mut stats)?
     if stats.until.ms > 0 {
@@ -1031,7 +1143,10 @@ fn dial(endpoint: url.Endpoint, o: options.Options, mut stats: Result) -> Link !
             net.close(take sock) else |_| {}
             return timeout
         }
-        net.set_deadline(mut sock, left)?
+        net.set_deadline(mut sock, left) else |_| {
+            net.close(take sock) else |_| {}
+            return io
+        }
     }
     let fd = sock.fd
     // The legacy two-phase calls leave the descriptor open on a refusal.
@@ -1096,11 +1211,9 @@ const STALE: int = 2
 
 const RESEND: int = 3
 
-/// Stream one cleartext request to output, with optional raw header duplication,
-/// on a kept connection to the same host and port when there is one, else on a
-/// new one. Measured: a kept connection that ends before any reply arrives had
-/// been closed by the server; the request goes again on a new connection,
-/// silently (a stdin upload, read once, is not sent again).
+/// Stream one request to output. Select a kept connection only within the
+/// same origin and trust policy. A stale HTTPS link permits one replay per
+/// URL, only of a bodyless GET or HEAD and only before any response byte.
 pub fn transfer(
     o: options.Options,
     endpoint: url.Endpoint,
@@ -1127,14 +1240,20 @@ pub fn transfer(
     stats.method = copy hop.word
     stats.expected = -1
     stats.referer = if hop.referer != "" && !overridden(o, "referer:") then copy hop.referer else ""
-    let at = idle(mut pool, endpoint)
+    let trust = trust_file(endpoint, o)?
+    let at = idle(mut pool, endpoint, trust.key)
     if at >= 0 {
         let before = stats.uploaded
         let version = copy pool[at].version
-        let kept = Link { sock: unpool(mut pool, at), secure: false, tls: plain() }
+        let kept = unpool(mut pool, at)
+        var stale = upload != "-"
+        if endpoint.secure {
+            stale = !stats.tls_replayed && !hop.body && (hop.word == "GET" || hop.word == "HEAD")
+        }
         let gone = attempt(
             take kept,
-            upload != "-",
+            trust.key,
+            stale,
             version,
             o,
             endpoint,
@@ -1148,12 +1267,16 @@ pub fn transfer(
             mut pool,
         )?
         if !gone { return }
+        if endpoint.secure { stats.tls_replayed = true }
         stats.uploaded = before
         let again = open_source(upload)?
         defer release(again)
-        let s = dial(endpoint, o, mut stats)?
+        // Resolve again: the trust file can change while the old link dies.
+        let fresh = trust_file(endpoint, o)?
+        let s = dial(endpoint, o, fresh, mut stats)?
         let _again = attempt(
             take s,
+            fresh.key,
             false,
             "1.1",
             o,
@@ -1169,9 +1292,10 @@ pub fn transfer(
         )?
         return
     }
-    let s = dial(endpoint, o, mut stats)?
+    let s = dial(endpoint, o, trust, mut stats)?
     let _gone = attempt(
         take s,
+        trust.key,
         false,
         "1.1",
         o,
@@ -1193,6 +1317,7 @@ pub fn transfer(
 /// closed before any reply (only when `stale` allows it).
 fn attempt(
     take s: Link,
+    key: TrustKey,
     stale: bool,
     version: str,
     o: options.Options,
@@ -1215,10 +1340,12 @@ fn attempt(
         held: List[byte](),
         fill: 0,
         at: 0,
+        replied: false,
+        framed: true,
     }
     if secure { for _ in 0..RECORD_LIMIT { (mut c.held).push(0 as byte) } }
     var state = SPENT
-    defer settle(mut pool, take sock, secure, copy c.tls, endpoint, state, stats.version)
+    defer settle(mut pool, take sock, secure, copy c.tls, endpoint, key, state, stats.version)
     // A reused socket must not retain the preceding transfer's armed budget.
     if stats.until.ms == 0 { net.set_deadline(mut c.sock, 0)? }
     var h = copy hop
@@ -1238,46 +1365,45 @@ fn attempt(
             mut stats,
         )?
         if state != RESEND { break }
+        if secure && (c.at != c.fill || !c.framed || !quiet(c.sock.fd)) {
+            state = SPENT
+            return io
+        }
         h.expect = false
     }
+    // This check is separate from socket readiness: the final record may
+    // already have been read off the socket but still hold surplus plaintext.
+    if secure && state == KEEP && (c.at != c.fill || !c.framed) { state = SPENT }
     state == STALE
 }
 
-/// Keep the connection for a later request, or close it. A TLS connection is
-/// never kept yet: it ends with close_notify, sealed by the client `tls` as the
-/// exchange left it.
+/// Keep only a fully drained link with its exact verification intent.
 fn settle(
     mut pool: List[Kept],
     take s: net.Socket,
     secure: bool,
     tls: client.Client,
     endpoint: url.Endpoint,
+    key: TrustKey,
     state: int,
     version: str,
 ) {
-    if secure {
-        // close sends close_notify and closes the descriptor; only when the
-        // alert cannot be written is the socket still ours to close.
-        var ending = copy tls
-        client.close(take ending) else |_| {
-            net.close(take s) else |_| {}
-            return
-        }
-        return
-    }
     if state == KEEP {
         (mut pool).push(
             copy Kept {
-                secure: false,
+                secure: secure,
                 host: copy endpoint.host,
                 port: endpoint.port,
                 version: copy version,
+                trust: key,
                 sock: s,
+                tls: tls,
             },
         )
-    } else {
-        net.close(take s) else |_| {}
+        return
     }
+    let link = Link { sock: s, secure: secure, tls: copy tls }
+    end_link(take link, state != STALE)
 }
 
 /// Read past a body that is not written (a followed redirect's, a 417's), so
@@ -1375,6 +1501,7 @@ fn converse(
     var has_range = false, range_start = -1
     // The Connection field's close and keep-alive members, case-insensitive.
     var closing = false, alive = false
+    var encodings = 0, unambiguous = true
     // With -J the header block is held until the file it goes into is named.
     var held = List[byte]()
     var replied = false
@@ -1382,8 +1509,8 @@ fn converse(
     var block = 0
     loop {
         let first = line(mut s, FIELD_LIMIT) else |e| match e {
-            closed => { if stale && !replied { return STALE }; return closed },
-            io => { if stale && !replied { return STALE }; return io },
+            closed => { if stale && !replied && !s.replied { return STALE }; return closed },
+            io => { if stale && !replied && !s.replied { return STALE }; return io },
             timeout => { return timeout },
             LongField => { return LongField },
             _ => { return io },
@@ -1411,6 +1538,8 @@ fn converse(
         range_start = -1
         closing = false
         alive = false
+        encodings = 0
+        unambiguous = true
         // Measured: each field line is held until the next line shows it is not
         // a fold (one starting with SP or HTAB), even when that line arrives in
         // a later read. The held line is completed when the next line is any
@@ -1494,6 +1623,8 @@ fn converse(
                 if named(field, "transfer-encoding:") {
                     let lower = (str_from_utf8(field[0..n]) else "").lower()
                     if lower.contains("chunked") { chunks = true }
+                    encodings += 1
+                    if trimmed(field, 18, n).lower() != "chunked" { unambiguous = false }
                 }
                 count += 1
                 stats.header_count = count
@@ -1537,6 +1668,16 @@ fn converse(
     // request's own Connection field does not matter.
     let open = !ended && !closing && (stats.version == "1.1" || stats.version == "1.0" && alive)
     let bodiless = o.head || status == 204 || status == 304
+    if s.secure {
+        // The permissive legacy body reader is unchanged. Do not keep a
+        // link when the fields give competing or unsupported boundaries.
+        if encodings > 0 && (encodings != 1 || !unambiguous || sized || stats.version == "1.0") ||
+            status == 204 && (sized || encodings > 0) ||
+            hop.word == "CONNECT" ||
+            o.head && hop.word != "HEAD" {
+            s.framed = false
+        }
+    }
     // Measured: a 417 to a body held back for Expect, on a connection left
     // open, has the request sent again there without Expect.
     if pending && status == 417 && open && (bodiless || discard(mut s, chunks, sized, length)?) {

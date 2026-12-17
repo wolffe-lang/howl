@@ -651,7 +651,9 @@ fn one(
             done += 1
             // Each attempt starts at the first URL, and a file is written afresh.
             http1.restart_sink(mut output)
+            let replayed = r.tls_replayed
             r = http1.empty()
+            r.tls_replayed = replayed
         }
         r.retries = done
         r.urlnum = first + slot
