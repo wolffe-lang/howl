@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Record the pinned curl against direct loopback HTTPS/1.1, without running howl."""
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+from pathlib import Path
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import tomllib
+
+
+ROOT = Path(__file__).resolve().parent.parent
+ORACLE = Path('/opt/howl-oracle/bin/curl')
+COMMON = ['-sS', '--http1.1', '--write-out', '%{num_connects}\n']
+CAP = 12
+
+
+def pem(work, args):
+    subprocess.run(['/usr/bin/openssl', *args], cwd=work, check=True,
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def make_pki(work):
+    for label in ('trusted', 'other'):
+        pem(work, ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+                   '-nodes', '-keyout', f'{label}.key', '-out', f'{label}.pem', '-days', '1',
+                   '-subj', f'/CN={label} root', '-addext', 'basicConstraints=critical,CA:TRUE',
+                   '-addext', 'keyUsage=critical,keyCertSign,cRLSign'])
+    pem(work, ['req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes',
+               '-keyout', 'leaf.key', '-out', 'leaf.csr', '-subj', '/CN=localhost'])
+    (work / 'leaf.ext').write_text('basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:localhost\n'
+                                   'keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n')
+    pem(work, ['x509', '-req', '-in', 'leaf.csr', '-CA', 'trusted.pem', '-CAkey', 'trusted.key',
+               '-set_serial', '10', '-extfile', 'leaf.ext', '-out', 'leaf.pem', '-days', '1'])
+    (work / 'alternate.pem').write_bytes((work / 'trusted.pem').read_bytes())
+
+
+def response(body=b'1', status=b'200 OK', fields=b''):
+    return (b'HTTP/1.1 ' + status + b'\r\n' + fields + b'Content-Length: '
+            + str(len(body)).encode() + b'\r\n\r\n' + body)
+
+
+def request(sock, saved):
+    while b'\r\n\r\n' not in saved:
+        got = sock.recv(4096)
+        if not got:
+            if saved:
+                raise ValueError('partial request headers')
+            return None, b''
+        saved += got
+        if len(saved) > 16384:
+            raise ValueError('request header exceeds witness limit')
+    fields, saved = saved.split(b'\r\n\r\n', 1)
+    method, path, version = fields.split(b'\r\n', 1)[0].split(b' ')
+    if version != b'HTTP/1.1' or path not in (b'/one', b'/two'):
+        raise ValueError('unexpected request line')
+    size = 0
+    for header in fields.split(b'\r\n')[1:]:
+        if header.lower().startswith(b'content-length:'):
+            size = int(header.split(b':', 1)[1])
+        if header.lower().startswith(b'transfer-encoding:'):
+            raise ValueError('unexpected request framing')
+    if size < 0 or size > 64:
+        raise ValueError('request body exceeds witness limit')
+    while len(saved) < size:
+        got = sock.recv(4096)
+        if not got:
+            raise ValueError('partial request body')
+        saved += got
+    return {'method': method.decode(), 'path': path.decode(),
+            'request_hex': (fields + b'\r\n\r\n' + saved[:size]).hex()}, saved[size:]
+
+
+class Listener:
+    def __init__(self, work, reply, tickets):
+        self.reply = reply
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        self.ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+        self.ctx.num_tickets = tickets
+        self.ctx.load_cert_chain(work / 'leaf.pem', work / 'leaf.key')
+        self.sock = socket.socket()
+        self.sock.bind(('127.0.0.1', 0))
+        self.sock.listen(4)
+        self.port = self.sock.getsockname()[1]
+        self.sock.settimeout(0.05)
+        self.done = threading.Event()
+        self.records, self.workers, self.errors = [], [], []
+        self.acceptor = threading.Thread(target=self.accept, daemon=True)
+        self.acceptor.start()
+
+    def accept(self):
+        while not self.done.is_set():
+            try:
+                sock, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            entry = {'handshake': False, 'requests': [], 'actions': []}
+            self.records.append(entry)
+            worker = threading.Thread(target=self.handle, args=(sock, entry), daemon=True)
+            self.workers.append(worker)
+            worker.start()
+
+    def handle(self, raw, entry):
+        conn = raw
+        raw.settimeout(3)
+        try:
+            try:
+                conn = self.ctx.wrap_socket(raw, server_side=True)
+            except ssl.SSLError as exc:
+                entry['handshake_error'] = exc.reason
+                return
+            entry['handshake'] = True
+            saved = b''
+            while True:
+                req, saved = request(conn, saved)
+                if req is None:
+                    return
+                prior = [r['path'] for r in entry['requests']]
+                entry['requests'].append(req)
+                data, action = self.reply(req['path'], prior)
+                entry['actions'].append(action)
+                if action == 'delay':
+                    time.sleep(0.35)
+                if data:
+                    conn.sendall(data)
+                if action in ('close', 'marker-request'):
+                    try:
+                        conn = conn.unwrap()
+                    except (OSError, ValueError):
+                        pass
+                    return
+        except (ssl.SSLEOFError, BrokenPipeError, ConnectionResetError):
+            entry['peer_closed'] = True
+        except (OSError, ValueError) as exc:
+            self.errors.append(str(exc))
+        finally:
+            conn.close()
+            raw.close()
+
+    def close(self):
+        self.done.set()
+        self.acceptor.join(1)
+        self.sock.close()
+        for w in self.workers:
+            w.join(4)
+        if self.acceptor.is_alive() or any(w.is_alive() for w in self.workers):
+            self.errors.append('fixture thread did not close')
+
+
+CASES = ('https-reuse-length', 'https-reuse-chunked', 'https-reuse-redirect-same',
+         'https-reuse-tickets', 'https-reuse-close', 'https-reuse-short-body', 'https-reuse-fail',
+         'https-reuse-unused-plaintext', 'https-reuse-port', 'https-reuse-ca-file',
+         'https-reuse-ca-mismatch', 'https-reuse-ca-changed', 'https-reuse-min-version',
+         'https-reuse-insecure', 'https-reuse-stale-get', 'https-reuse-stale-head',
+         'https-reuse-stale-post', 'https-reuse-stale-one-octet', 'https-reuse-max-time')
+
+
+def capture(work, name):
+    def reply(path, prior):
+        if path == '/two':
+            if name == 'https-reuse-unused-plaintext' and prior:
+                return b'', 'marker-request'
+            if name.startswith('https-reuse-stale-') and prior:
+                return (b'H' if name.endswith('-one-octet') else b''), 'close'
+            if name == 'https-reuse-stale-head':
+                return response()[:-1], 'keep'
+            return response(b'2'), 'delay' if name == 'https-reuse-max-time' else 'keep'
+        if name == 'https-reuse-chunked':
+            return (b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+                    b'1\r\n1\r\n0\r\nX-Final: one\r\n\r\n'), 'keep'
+        if name == 'https-reuse-redirect-same':
+            return response(b'moved', b'302 Found', b'Location: /two\r\n'), 'keep'
+        if name == 'https-reuse-close':
+            return response(fields=b'Connection: close\r\n'), 'close'
+        if name == 'https-reuse-short-body':
+            return response(b'11')[:-1], 'close'
+        if name == 'https-reuse-fail':
+            return response(b'bad', b'404 Not Found'), 'keep'
+        if name == 'https-reuse-unused-plaintext':
+            # One small TLS write, including an inert marker that is not a response.
+            # If a request follows on the marked link, record it without replying.
+            return response() + b'!', 'keep'
+        if name == 'https-reuse-stale-head':
+            return response()[:-1], 'keep'
+        if name == 'https-reuse-ca-changed':
+            replacement = work / 'replacement.pem'
+            replacement.write_bytes((work / 'other.pem').read_bytes())
+            replacement.replace(work / 'active.pem')
+        return response(), 'keep'
+
+    with ExitStack() as stack:
+        first = Listener(work, reply, 2 if name == 'https-reuse-tickets' else 0)
+        stack.callback(first.close)
+        second = first
+        if name == 'https-reuse-port':
+            second = Listener(work, reply, 0)
+            stack.callback(second.close)
+        first_url = f'https://localhost:{first.port}/one'
+        second_url = f'https://localhost:{second.port}/two'
+        group_flags = {
+            'https-reuse-ca-file': ['--cacert', 'alternate.pem'],
+            'https-reuse-ca-mismatch': ['--cacert', 'other.pem'],
+            'https-reuse-ca-changed': ['--cacert', 'active.pem'],
+            'https-reuse-min-version': ['--cacert', 'trusted.pem', '--tlsv1.3'],
+            'https-reuse-insecure': ['--cacert', 'trusted.pem', '--insecure'],
+            'https-reuse-max-time': ['--cacert', 'trusted.pem', '--max-time', '0.15'],
+        }
+        ca = 'active.pem' if name == 'https-reuse-ca-changed' else 'trusted.pem'
+        (work / 'active.pem').write_bytes((work / 'trusted.pem').read_bytes())
+        argv = ['-q', *COMMON, '--cacert', ca]
+        if name == 'https-reuse-fail':
+            argv += ['--fail']
+        if name == 'https-reuse-stale-post':
+            argv += ['--data', 'x']
+        if name == 'https-reuse-stale-head':
+            argv += ['--head']
+        if name == 'https-reuse-min-version':
+            argv += ['--tlsv1.2']
+        if name == 'https-reuse-redirect-same':
+            argv += ['--location', first_url]
+        else:
+            argv += [first_url]
+            if name in group_flags:
+                argv += ['--next', *COMMON, *group_flags[name]]
+            argv += [second_url]
+        got = subprocess.run([ORACLE, *argv], cwd=work, input=b'', capture_output=True, timeout=CAP,
+                             env={'PATH': '/usr/bin:/bin', 'HOME': str(work / 'home'),
+                                  'SHELL': '/bin/sh', 'LC_ALL': 'C'})
+    listeners = [first] if first is second else [first, second]
+    if any(listener.errors for listener in listeners):
+        raise ValueError('fixture error: ' + repr([listener.errors for listener in listeners]))
+    if not first.records or not first.records[0]['requests']:
+        raise ValueError('first request did not reach the fixture')
+    if second is not first and not second.records:
+        raise ValueError('second listener was not contacted')
+    return {'name': name, 'argv': argv, 'exit': got.returncode, 'stdout_hex': got.stdout.hex(),
+            'stderr_hex': got.stderr.hex(),
+            'listeners': {str(listener.port): listener.records for listener in listeners}}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--out', type=Path, required=True)
+    args = p.parse_args()
+    pin = tomllib.loads((ROOT / 'howl-oracle.toml').read_text())['oracle']
+    digest = hashlib.sha256(ORACLE.read_bytes()).hexdigest()
+    if digest != pin['binary_sha256']:
+        raise SystemExit('oracle digest mismatch')
+    if len(CASES) != 19 or len(set(CASES)) != 19:
+        raise SystemExit('unexpected recording case set')
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    results, errors = [], []
+    with tempfile.TemporaryDirectory(prefix='https-reuse-', dir=args.out.parent) as scratch:
+        work = Path(scratch).resolve()
+        (work / 'home').mkdir()
+        make_pki(work)
+        for name in CASES:
+            try:
+                row = capture(work, name)
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                print(f'NOT-RUN {name}: {exc}', flush=True)
+                errors.append({'name': name, 'error': str(exc)})
+            else:
+                visits = [[r['path'] for r in c['requests']]
+                          for listen in row['listeners'].values() for c in listen]
+                print(f'RECORDED {name} exit={row["exit"]} stdout={bytes.fromhex(row["stdout_hex"])!r}'
+                      f' requests={visits}', flush=True)
+                results.append(row)
+    args.out.write_text(json.dumps({'oracle_sha256': digest, 'oracle_version': pin['version'],
+                                    'results': results, 'errors': errors}, indent=2) + '\n')
+    print(f'SUMMARY https-reuse recorded={len(results)} not-run={len(errors)} of 19', flush=True)
+    return 0 if len(results) == 19 and not errors else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
