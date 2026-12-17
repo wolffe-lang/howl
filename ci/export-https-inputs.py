@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -26,12 +27,22 @@ def linked(loader, binary, lib=None):
         cmd += ['--library-path', str(lib)]
     cmd += ['--list', str(binary)]
     out = subprocess.check_output(cmd, text=True, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+    return links_of(out, loader)
+
+
+def links_of(out, loader):
     result = {}
     for line in out.splitlines():
         line = line.strip()
-        mapped = re.fullmatch(r'([^\s/]+) => (/\S+) \(0x[0-9a-f]+\)', line)
+        mapped = re.fullmatch(r'(\S+) => (/\S+) \(0x[0-9a-f]+\)', line)
         if mapped:
             soname, actual = mapped.groups()
+            if Path(soname).name == LOADER.name:
+                if Path(actual).resolve() != loader.resolve():
+                    raise ValueError('loader entry does not name the invoked loader: ' + line)
+                continue
+            if '/' in soname:
+                raise ValueError('absolute dependency name is not the loader: ' + line)
         else:
             entry = re.fullmatch(r'(/\S+) \(0x[0-9a-f]+\)', line)
             if entry:
@@ -50,7 +61,27 @@ def linked(loader, binary, lib=None):
     return result
 
 
+def self_test():
+    loader = Path('/work/target/offline-test/curl/ld-linux-x86-64.so.2')
+    sample = ("linux-vdso.so.1 (0x01)\n"
+              "libc.so.6 => /work/target/offline-test/curl/lib/libc.so.6 (0x02)\n"
+              f"/lib64/ld-linux-x86-64.so.2 => {loader} (0x03)\n")
+    assert links_of(sample, loader) == {'libc.so.6': Path('/work/target/offline-test/curl/lib/libc.so.6')}
+    try:
+        links_of(sample.replace('/lib64/ld-linux-x86-64.so.2', '/not-the-loader.so'), loader)
+    except ValueError:
+        pass
+    else:
+        raise ValueError('parser accepted a different absolute mapping')
+    print('PASS loader mapping parser', flush=True)
+
+
 def main():
+    self_test()
+    if sys.argv[1:] == ['--self-test']:
+        return
+    if sys.argv[1:]:
+        raise SystemExit('usage: export-https-inputs.py [--self-test]')
     pin = tomllib.loads((ROOT / 'howl-oracle.toml').read_text())['oracle']
     for argv in (['tools/fetch-oracle', '--verify'], ['tools/fetch-toolchain', '--verify']):
         subprocess.run(argv, cwd=ROOT, check=True)
