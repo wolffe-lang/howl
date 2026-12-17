@@ -1373,7 +1373,7 @@ fn attempt(
     }
     // This check is separate from socket readiness: the final record may
     // already have been read off the socket but still hold surplus plaintext.
-    if secure && state == KEEP && (c.at != c.fill || !c.framed) { state = SPENT }
+    if secure && state == KEEP && !c.framed { state = SPENT }
     state == STALE
 }
 
