@@ -1486,8 +1486,9 @@ fn converse(
     mut stats: Result,
 ) -> int ! Errors {
     write_bytes(mut s, request(o, endpoint, hop, size, version).bytes()) else |e| match e {
-        closed => { if stale { return STALE }; return closed },
-        io => { if stale { return STALE }; return io },
+        // A TLS write failure does not prove the peer sent no reply.
+        closed => { if stale && !s.secure { return STALE }; return closed },
+        io => { if stale && !s.secure { return STALE }; return io },
         invalid => { return invalid },
         timeout => { return timeout },
         _ => { return io },
@@ -1510,7 +1511,7 @@ fn converse(
     loop {
         let first = line(mut s, FIELD_LIMIT) else |e| match e {
             closed => { if stale && !replied && !s.replied { return STALE }; return closed },
-            io => { if stale && !replied && !s.replied { return STALE }; return io },
+            io => { if stale && !replied && !s.secure { return STALE }; return io },
             timeout => { return timeout },
             LongField => { return LongField },
             _ => { return io },

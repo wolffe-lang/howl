@@ -140,11 +140,12 @@ continuing to read. This can drop a connection curl could have kept, for
 example if a late session ticket is waiting. The check cannot know about
 bytes that have not arrived yet.
 
-If the selected socket dies, howl can resend once per URL on a fresh
-connection, only for a bodyless GET or HEAD and only if it has received no
-HTTP reply bytes, including a partial status line. The replay uses the same
-attempt deadline. Unlike the pinned curl, howl does not automatically replay
-POST or a request whose reply had already started. Each top-level URL starts
+If reading the selected connection reaches end of stream, howl can resend
+once per URL on a fresh connection, only for a bodyless GET or HEAD and only
+if it has received no HTTP reply bytes, including a partial status line.
+Write errors, other I/O failures and timeouts do not qualify. A replay uses the
+same attempt deadline. Unlike the pinned curl, howl does not automatically
+replay POST or a request whose reply had already started. Each top-level URL starts
 its own `--max-time` budget, not the preceding socket's.
 
 ## Where trust comes from
