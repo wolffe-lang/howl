@@ -31,6 +31,7 @@ jobs:
         run: |
           tier=pr
           if [ "$EVENT" != pull_request ] || printf '%s' "$LABELS" | grep -Eq '(^|,)(full-matrix|release-matrix)(,|$)'; then tier=full; fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "${GITHUB_REF_NAME:-}" = hw06-plants-linux ]; then tier=pr; fi
           printf 'tier=%s\n' "$tier" >> "$GITHUB_OUTPUT"
           printf 'tiers: event=%s action=%s label=%s labels=%s tier=%s linux=yes macos=%s\n' "$EVENT" "${ACTION:--}" "${LABEL:--}" "${LABELS:--}" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
   linux:
@@ -90,7 +91,11 @@ jobs:
         run: |
           docker run --name howl-stage --cpus 2 --memory 6g --memory-swap 6g -v "$PWD:/work" howl-tools sh -c 'set -eu; tools/fetch-oracle; tools/fetch-toolchain'
           docker commit howl-stage howl-ready
+      - name: Sweep exact Linux HTTPS plant results
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'hw06-plants-linux'
+        run: python3 -I ci/https-plants-linux.py
       - name: Full first-light gate on isolated loopback
+        if: github.event_name != 'workflow_dispatch' || github.ref_name != 'hw06-plants-linux'
         env:
           HOWL_REV: ${{ github.sha }}
         run: |
@@ -107,6 +112,7 @@ jobs:
             target/static/identity.json
             target/memory/results.json
             target/memory/floor.json
+            target/https-plant-logs/*.log
             .oracle/version.txt
             .oracle/signature.log
   macos:
