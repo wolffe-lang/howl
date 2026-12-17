@@ -31,6 +31,7 @@ jobs:
         run: |
           tier=pr
           if [ "$EVENT" != pull_request ] || printf '%s' "$LABELS" | grep -Eq '(^|,)(full-matrix|release-matrix)(,|$)'; then tier=full; fi
+          if [ "$EVENT" = workflow_dispatch ] && [ "${GITHUB_REF_NAME:-}" = hw06-reuse-red ]; then tier=pr; fi
           printf 'tier=%s\n' "$tier" >> "$GITHUB_OUTPUT"
           printf 'tiers: event=%s action=%s label=%s labels=%s tier=%s linux=yes macos=%s\n' "$EVENT" "${ACTION:--}" "${LABEL:--}" "${LABELS:--}" "$tier" "$([ "$tier" = full ] && printf yes || printf no)"
   linux:
@@ -90,7 +91,14 @@ jobs:
         run: |
           docker run --name howl-stage --cpus 2 --memory 6g --memory-swap 6g -v "$PWD:/work" howl-tools sh -c 'set -eu; tools/fetch-oracle; tools/fetch-toolchain'
           docker commit howl-stage howl-ready
+      - name: Prove the HTTPS reuse rows fail before implementation
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'hw06-reuse-red'
+        run: |
+          set -o pipefail
+          mkdir -p target
+          docker run --rm --network none --cpus 2 --memory 6g --memory-swap 6g --pids-limit 256 -v "$PWD:/work" howl-ready sh -ec 'export HOME=/work/target/home TMPDIR=/work/target/tmp SHELL=/bin/sh; mkdir -p "$HOME" "$TMPDIR"; tools/fetch-oracle --verify; tools/build; tools/https-test' 2>&1 | tee target/https-reuse-red.log
       - name: Full first-light gate on isolated loopback
+        if: github.event_name != 'workflow_dispatch' || github.ref_name != 'hw06-reuse-red'
         env:
           HOWL_REV: ${{ github.sha }}
         run: |
@@ -107,6 +115,7 @@ jobs:
             target/static/identity.json
             target/memory/results.json
             target/memory/floor.json
+            target/https-reuse-red.log
             .oracle/version.txt
             .oracle/signature.log
   macos:
