@@ -2,6 +2,11 @@
 
 ## Unreleased — 2026-12-03
 
+- Reuse HTTPS connections for the same origin and trust policy after a fully
+  read reply. `%{num_connects}` counts only new dials. An old socket that
+  closes can cause one fresh send of a bodyless GET or HEAD before any reply
+  byte; POST and partial replies are not replayed automatically.
+
 - `https://` without `--cacert` trusts the file `CURL_CA_BUNDLE` names, else the
   one `SSL_CERT_FILE` names (an empty variable skipped), else the system's
   bundle: `/etc/ssl/cert.pem` on macOS; elsewhere the first present of the

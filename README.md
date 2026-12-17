@@ -26,8 +26,10 @@ file, or stdin sent chunked) and `--expect100-timeout`, `--connect-timeout`,
 `-m`/`--max-time`, and an initial scalar
 `-w` surface. Short flags can be bundled and their arguments attached or
 separate. The remote-name rules retain percent escapes and handle trailing
-slashes as the pinned reference does. A connection a reply leaves open carries
-the next request to the same scheme, host and port, as the reference's does.
+slashes as the pinned reference does. A fully read reply can leave the
+connection open for the next request to the same scheme, host and port.
+HTTPS reuse also requires the same verification settings and no unread data;
+see [HTTPS](docs/HTTPS.md#reusing-https-connections).
 
 `--connect-timeout` bounds a dial; `-m`/`--max-time` gives an attempt one I/O
 deadline across redirects, restarted for each retry. Each new dial takes the

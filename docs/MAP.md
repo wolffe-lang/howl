@@ -38,8 +38,9 @@
   write lives in a short scratch region. Only scalar counters cross that region;
   a payload-carrying error is constructed after leaving it. Connections go
   through std.net's `Socket`; one a reply leaves open waits in a pool, keyed
-  by the URL's host spelling and port, for the next request in the whole
-  command line, and the pool is closed at exit. A borrowed `Wire` facade
+  by scheme, host and port. An HTTPS entry carries the live TLS client and
+  also keys on its verification settings and trust-file snapshot. The pool
+  is closed at exit. A borrowed `Wire` facade
   carries the attempt's end from `std.time` and re-arms `std.net` before every
   read and write; it never closes the socket itself. A new dial uses
   `std.net.connect_within` when bounded, and a later unbounded transfer clears

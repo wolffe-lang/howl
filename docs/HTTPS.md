@@ -69,9 +69,8 @@ connection to the same host and port is open, and the reverse. Custom
 host and port: a redirect that changes only the scheme drops them, in either
 direction, as one that changes the host or the port does.
 
-- A kept connection carries a later request only when that request's scheme,
-  host and port are all the kept connection's. An HTTPS connection is still
-  never kept (see below), so an `https://` URL always opens its own.
+- A kept connection carries a later request only when the scheme, host and
+  port match. For HTTPS the trust settings must match as well.
 - `-L` from `https://` to `http://` is followed, as the reference follows it.
   The cleartext hop gets no custom `Authorization`, `Cookie` or `Host` field
   when its scheme differs from the first URL's. With `-e ';auto'` it gets a
@@ -88,10 +87,10 @@ direction, as one that changes the host or the port does.
 ## Redirects into https
 
 `-L` follows a redirect into `https://` from `http://` or from another
-`https://` URL, as the reference does. Each `https://` hop opens its own
-connection and shakes TLS before any byte of its request, with the hop's own
-URL host as the name to certify and the same `--cacert` anchors; its refusals
-are those of a first URL, with the redirect counted and the hop's URL as
+`https://` URL, as the reference does. A new connection certifies the hop's
+own URL host and uses the trust sources below. A same-origin hop can use an
+eligible connection. Its refusals are those of a first URL, with the redirect
+counted and the hop's URL as
 `%{url_effective}`. `--max-redirs` and its exit 47, the method rules of
 301/302/303/307/308, `-i` and `-e ';auto'` behave as on cleartext. The scheme
 of the effective URL is `%{scheme}`'s answer; for a URL fetched without a
@@ -100,11 +99,11 @@ redirect, `%{url.scheme}` and `%{urle.scheme}` give it too.
 | Row | Fixture | curl (pinned) | howl |
 |---|---|---|---|
 | http to https | `http://127.0.0.1:C/go` answers 302 to `https://localhost:A/fetch` | exit 0, the body; `%{num_redirects}` 1, `%{num_connects}` 2, `%{scheme}` `https` | the same |
-| same origin | `https://localhost:A/go` answers 302 to `/fetch` | exit 0; both requests on one connection | exit 0; the same requests, one connection each (see Not matched yet) |
+| same origin | `https://localhost:A/go` answers 302 to `/fetch` | exit 0; both requests on one connection | the same |
 | another port | `https://localhost:A/go` answers 302 to `https://localhost:B/fetch` | exit 0; two connections | the same |
 | wrong name at the second hop | the target serves a leaf for `other.test` only | exit 60 after one redirect, its name-mismatch line; the target reads no request | exit 60, `NAME: (60) TLS certificate verification failed: name_mismatch`; the target reads no request |
 | redirect limit | `http://` to `https://` to `https://`, `--max-redirs 1` | exit 47, `Maximum (1) redirects followed`; the third server is never contacted | the same |
-| a loop | `https://localhost:A/loop` answers 302 to itself, `--max-redirs 2` | exit 47 after three requests on one connection | exit 47 after the same three requests, one connection each |
+| a loop | `https://localhost:A/loop` answers 302 to itself, `--max-redirs 2` | exit 47 after three requests on one connection | the same |
 | private fields to https | one port speaking both, `http://localhost:P/go` answers 302 to `https://localhost:P/fetch`, with `-H Authorization` and `-H Cookie` | the TLS request carries neither | the same |
 | POST kept by 307 | `-d x=1`, `http://` answers 307 to `https://` | the POST and its body over TLS | the same |
 | both header blocks | `-i`, `http://` to `https://` | the 302's header block, the 200's, then the body | the same |
@@ -113,6 +112,40 @@ redirect, `%{url.scheme}` and `%{urle.scheme}` give it too.
 | scheme write-out | `-w '%{scheme} %{url.scheme} %{urle.scheme}'` on `https://localhost:A/fetch` | `https https https` | the same |
 | IP-address target | `https://localhost:A/go` answers 302 to `https://127.0.0.1:I/fetch`, whose leaf names that address | exit 0, the body | exit 2, `NAME: not yet implemented: an IP address as an https host`; the target sees no connection |
 | target without `--cacert` | `http://` to `https://` with no `--cacert` and no trust variable | exit 60 from the system's bundle | the same: `NAME: (60) TLS certificate verification failed: issuer_mismatch` |
+
+## Reusing HTTPS connections
+
+With two same-origin URLs and a reusable reply, `%{num_connects}` reports
+`1` then `0`. The open TLS connection is carried forward, not resumed with a
+new handshake. Reuse requires the same direct route and verification host,
+TLS minimum and verification mode, and the same CA source, pathname and file
+contents. Each dial uses the same file snapshot that was checked against the
+pool. Replacing the file at the same pathname prevents reuse; the pinned curl
+reused its connection in that case.
+
+An HTTP/1.1 reply may leave a connection open unless it says `Connection:
+close`. HTTP/1.0 also needs `Connection: keep-alive`. The reply must be read
+through its complete Content-Length or final chunk and trailers, or carry no
+body by definition (HEAD, 204, or 304). For HTTPS, ambiguous framing, a
+chunk-size suffix, or a trailer the client cannot validate may still be read
+for that transfer but prevent reuse. A close-delimited reply, a failed or
+aborted response (including `--fail`), and a followed redirect with an
+undrained body also leave no reusable connection. If the last decrypted
+record still holds bytes after the response ends, the connection is dropped.
+
+Before sending the next request, a readable socket or a failed readiness
+check causes howl to open a fresh connection. Readability can mean EOF or a
+pending TLS record, which the current TLS client cannot classify without
+continuing to read. This can drop a connection curl could have kept, for
+example if a late session ticket is waiting. The check cannot know about
+bytes that have not arrived yet.
+
+If the selected socket dies, howl can resend once per URL on a fresh
+connection, only for a bodyless GET or HEAD and only if it has received no
+HTTP reply bytes, including a partial status line. The replay uses the same
+attempt deadline. Unlike the pinned curl, howl does not automatically replay
+POST or a request whose reply had already started. Each top-level URL starts
+its own `--max-time` budget, not the preceding socket's.
 
 ## Where trust comes from
 
@@ -195,10 +228,6 @@ the alert's description.
 
 ## Not matched yet (no row claims these)
 
-- A kept HTTPS connection: each HTTPS transfer closes its connection after the
-  reply, so `%{num_connects}` counts one per HTTPS URL where curl may reuse,
-  and each `https://` hop of a redirect chain opens its own connection where
-  curl carries same-origin hops on one.
 - A redirect between two different DNS names over TLS: the rows can name only
   `localhost` for TLS without `--resolve`, which is not in the option table
   yet, so no row moves between two TLS names; the hop from `127.0.0.1` to
