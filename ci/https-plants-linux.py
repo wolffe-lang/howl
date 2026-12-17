@@ -10,7 +10,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-LOG = ROOT / 'target' / 'https-plant-logs'
+# Staging writes target/ as root; the runner owns this separate directory.
+LOG = ROOT / 'https-plant-logs'
 CASES = (
     ('hw06-redirect', 'ead7fd0d19f4d3927d7a1fb763b935dd82f120b9', 28, None),
     ('hw06-plant-ip-target-ead7fd0d', 'ac458b849f5cba68e5e8890ce41f67a06cfb2fbb', 28, 'https-redir-ip-host'),

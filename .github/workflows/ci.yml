@@ -112,7 +112,7 @@ jobs:
             target/static/identity.json
             target/memory/results.json
             target/memory/floor.json
-            target/https-plant-logs/*.log
+            https-plant-logs/*.log
             .oracle/version.txt
             .oracle/signature.log
   macos:
