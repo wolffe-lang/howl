@@ -12,13 +12,15 @@ cleartext and TLS on a single port, also on 127.0.0.1 port 0.
 
   tools/https-test [BINARY]            the rows
   tools/https-test --measure [BINARY]  time and peak memory of a local fetch
+  tools/https-test --write-fault BINARY  the row for a fault-injected binary
 """
 import hashlib, os, pathlib, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, tomllib
 
 root = pathlib.Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
 measure = '--measure' in args
-args = [a for a in args if a != '--measure']
+write_fault = '--write-fault' in args
+args = [a for a in args if a not in ('--measure', '--write-fault')]
 binary = pathlib.Path(args[0] if args else root / 'target/native/howl').resolve()
 oracle = pathlib.Path('/opt/howl-oracle/bin/curl')
 OPENSSL = os.environ.get('HOWL_OPENSSL', 'openssl')
@@ -695,6 +697,13 @@ CHAIN_ROWS += [
 ]
 
 
+# Run only against a binary whose reused TLS request write sends successfully
+# and then reports io. A socket timing race is not a valid witness.
+WRITE_FAULT = dict(REUSE, name='https-reuse-write-error', code=56,
+                   stdout=lambda P: b'11\n0\n',
+                   stderr=b'(56) Failure in receiving network data\n')
+
+
 def duplicate_ca(pki):
     (pki / 'reuse-copy.pem').write_bytes((pki / 'root.pem').read_bytes())
     return steps(sized(b'1'))(pki)
@@ -796,6 +805,13 @@ def main():
         try:
             if measure:
                 measured(work / 'pki', work)
+                return 0
+            if write_fault:
+                problems = chain_take(work / 'pki', work, WRITE_FAULT, binary, 'howl', [])
+                if problems:
+                    print('FAIL https-reuse-write-error ' + '; '.join(problems), flush=True)
+                    return 1
+                print('PASS https-reuse-write-error', flush=True)
                 return 0
             failed = rows(work / 'pki', work)
             failed += chain_rows(work / 'pki', work)
