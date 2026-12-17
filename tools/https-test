@@ -283,7 +283,7 @@ class Listener:
     Content-Length) are recorded in accept order. `routes` maps a path to a status and a
     Location; any other path answers 200 with a body naming the connection's kind and path."""
 
-    def __init__(self, pki, mode):
+    def __init__(self, pki, mode, tickets):
         mode, _, leaf = mode.partition(':')
         leaf = leaf or 'good'
         version = ssl.TLSVersion.TLSv1_2 if mode == 'tls12' else ssl.TLSVersion.TLSv1_3
@@ -293,6 +293,8 @@ class Listener:
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             self.ctx.minimum_version = version
             self.ctx.maximum_version = version
+            if version == ssl.TLSVersion.TLSv1_3:
+                self.ctx.num_tickets = tickets
             self.ctx.load_cert_chain(str(pki / f'{leaf}.pem'), str(pki / f'{leaf}.key'))
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -301,6 +303,7 @@ class Listener:
         self.sock.settimeout(0.2)
         self.port = self.sock.getsockname()[1]
         self.routes = {}
+        self.steps = {}
         self.conns = []
         self.lock = threading.Lock()
         self.stop = False
@@ -348,6 +351,19 @@ class Listener:
                 record['requests'].append(head + b'\r\n\r\n' + got[:length])
                 got = got[length:]
                 path = head.split(b' ')[1].decode()
+                if path in self.steps:
+                    reply, close, pause = self.steps[path](len(record['requests']))
+                    if pause:
+                        time.sleep(pause)
+                    if reply:
+                        conn.sendall(reply)
+                    if close:
+                        try:
+                            conn = conn.unwrap()
+                        except (OSError, ValueError):
+                            pass
+                        return
+                    continue
                 if path in self.routes:
                     status, location = self.routes[path]
                     reply = b'HTTP/1.1 %d Moved\r\nLocation: %s\r\nContent-Length: 6\r\n\r\nmoved\n' % (
@@ -437,15 +453,12 @@ CHAIN_ROWS += [
          stdout=lambda P: b'tls /fetch\n1 2 https https://localhost:%d/fetch\n' % P['A'],
          seen=lambda P: {'A': [('tls', [get('/fetch', f'localhost:{P["A"]}')])],
                          'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
-    # howl keeps no HTTPS connection, so each hop is its own; curl carries both on one.
     dict(name='https-redir-same-origin', listeners={'A': 'tls'},
          redirects=lambda P: [('A', '/go', 302, '/fetch')],
-         argv=lambda P: ['-L', f'https://localhost:{P["A"]}/go'],
-         stdout=lambda P: b'tls /fetch\n',
-         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}')]),
-                               ('tls', [get('/fetch', f'localhost:{P["A"]}')])]},
-         curl=dict(seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}'),
-                                                  get('/fetch', f'localhost:{P["A"]}')])]})),
+         tickets=0, argv=lambda P: ['-L', '-w', '%{num_connects}\n', f'https://localhost:{P["A"]}/go'],
+         stdout=lambda P: b'tls /fetch\n1\n',
+         seen=lambda P: {'A': [('tls', [get('/go', f'localhost:{P["A"]}'),
+                                       get('/fetch', f'localhost:{P["A"]}')])]}),
     dict(name='https-redir-other-port', listeners={'A': 'tls', 'B': 'tls'},
          redirects=lambda P: [('A', '/go', 302, f'https://localhost:{P["B"]}/fetch')],
          argv=lambda P: ['-L', '-w', HOPS_OUT, f'https://localhost:{P["A"]}/go'],
@@ -470,10 +483,9 @@ CHAIN_ROWS += [
                          'C': [('plain', [get('/go', f'127.0.0.1:{P["C"]}')])]}),
     dict(name='https-redir-loop', listeners={'A': 'tls'},
          redirects=lambda P: [('A', '/loop', 302, '/loop')],
-         argv=lambda P: ['-L', '--max-redirs', '2', f'https://localhost:{P["A"]}/loop'],
+         tickets=0, argv=lambda P: ['-L', '--max-redirs', '2', f'https://localhost:{P["A"]}/loop'],
          code=47, stderr=b'(47) Maximum (2) redirects followed\n', stdout=lambda P: b'',
-         seen=lambda P: {'A': [('tls', [get('/loop', f'localhost:{P["A"]}')])] * 3},
-         curl=dict(seen=lambda P: {'A': [('tls', [get('/loop', f'localhost:{P["A"]}')] * 3)]})),
+         seen=lambda P: {'A': [('tls', [get('/loop', f'localhost:{P["A"]}')] * 3)]}),
     dict(name='https-redir-private-fields-to-https', listeners={'D': 'dual'},
          redirects=lambda P: [('D', '/go', 302, f'https://localhost:{P["D"]}/fetch')],
          argv=lambda P: [*PRIVATE, '-L', f'http://localhost:{P["D"]}/go'],
@@ -576,6 +588,118 @@ CHAIN_ROWS += [
          curl=dict(code=0, stderr=b'', stdout=lambda P: b'tls /fetch\n', seen=fetched)),
 ]
 
+
+def sized(body):
+    return b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n' % len(body) + body
+
+
+def steps(first, then=sized(b'2')):
+    return lambda _: {'A': {'/one': lambda n: (first, False, 0),
+                            '/two': lambda n: (then, False, 0)}}
+
+
+def again(early):
+    return lambda _: {'A': {'/one': lambda n: (sized(b'1'), False, 0),
+                            '/two': lambda n: (early, True, 0) if n > 1 else (sized(b'2'), False, 0)}}
+
+
+def marker_steps(_):
+    # One application record with the reply and a short inert surplus marker.
+    # The old socket is never sent a second reply, even if a request arrives.
+    return {'A': {'/one': lambda n: (sized(b'1') + b'!', False, 0),
+                  '/two': lambda n: (b'', True, 0) if n > 1 else (sized(b'2'), False, 0)}}
+
+
+def replaced_steps(pki):
+    active = pki / 'reuse-active.pem'
+    active.write_bytes((pki / 'root.pem').read_bytes())
+
+    def replace(n):
+        candidate = pki / 'reuse-replacement.pem'
+        candidate.write_bytes((pki / 'other.pem').read_bytes())
+        candidate.replace(active)
+        return sized(b'1'), False, 0
+
+    return {'A': {'/one': replace, '/two': lambda n: (sized(b'2'), False, 0)}}
+
+
+def tls_urls(P, second=None):
+    a = f'https://localhost:{P["A"]}'
+    return ['-w', '%{num_connects}\n', a + '/one', *(second or []), a + '/two']
+
+
+def reused(P, first=get, second=get):
+    host = f'localhost:{P["A"]}'
+    return {'A': [('tls', [first('/one', host), second('/two', host)])]}
+
+
+def separate(P, second_hit=True):
+    host = f'localhost:{P["A"]}'
+    return {'A': [('tls', [get('/one', host)]), ('tls', [get('/two', host)] if second_hit else [])]}
+
+
+def replayed(P, method=get):
+    host = f'localhost:{P["A"]}'
+    return {'A': [('tls', [method('/one', host), method('/two', host)]), ('tls', [method('/two', host)])]}
+
+
+def head(path, host):
+    return b'HEAD' + get(path, host)[3:]
+
+
+def head_headers(P):
+    return b'HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1\n' * 2
+
+
+def deadline_steps(_):
+    return {'A': {'/one': lambda n: (sized(b'1'), False, 0),
+                  '/two': lambda n: (sized(b'2'), False, 0.35)}}
+
+
+REUSE = dict(listeners={'A': 'tls'}, redirects=lambda P: [], tickets=0, argv=tls_urls,
+             steps=steps(sized(b'1')), stdout=lambda P: b'11\n20\n', seen=reused)
+CHAIN_ROWS += [
+    dict(REUSE, name='https-reuse-length'),
+    dict(REUSE, name='https-reuse-chunked', steps=steps(
+         b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n1\r\n0\r\nX-Final: one\r\n\r\n')),
+    dict(REUSE, name='https-reuse-close', steps=steps(
+         b'HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n1'),
+         stdout=lambda P: b'11\n21\n', seen=separate),
+    dict(REUSE, name='https-reuse-unused-plaintext', steps=marker_steps,
+         stdout=lambda P: b'11\n21\n', seen=separate),
+    dict(REUSE, name='https-reuse-fail', argv=lambda P: ['--fail', *tls_urls(P)], steps=steps(
+         b'HTTP/1.1 404 Not Found\r\nContent-Length: 1\r\n\r\n1'),
+         stdout=lambda P: b'1\n21\n', stderr=b'(22) The requested URL returned error: 404\n', seen=separate),
+    dict(REUSE, name='https-reuse-ca-path', argv=lambda P: tls_urls(P, [
+         '--next', '-sS', '--http1.1', '-w', '%{num_connects}\n', '--cacert', 'pki/reuse-copy.pem']),
+         steps=lambda pki: duplicate_ca(pki), stdout=lambda P: b'11\n21\n', seen=separate),
+    dict(REUSE, name='https-reuse-ca-changed', ca_file='pki/reuse-active.pem', steps=replaced_steps,
+         code=60, stdout=lambda P: b'11\n1\n', stderr=ISSUER, seen=lambda P: separate(P, False),
+         curl=dict(code=0, stderr=b'', stdout=lambda P: b'11\n20\n', seen=reused)),
+    dict(REUSE, name='https-reuse-stale-get', steps=again(b''), stdout=lambda P: b'11\n21\n', seen=replayed),
+    dict(REUSE, name='https-reuse-stale-head', argv=lambda P: ['-I', *tls_urls(P)],
+         steps=lambda _: {'A': {'/one': lambda n: (sized(b'1')[:-1], False, 0),
+                               '/two': lambda n: (b'', True, 0) if n > 1 else (sized(b'2')[:-1], False, 0)}},
+         stdout=head_headers, seen=lambda P: replayed(P, head)),
+    dict(REUSE, name='https-reuse-stale-post', argv=lambda P: ['-d', 'x=1', *tls_urls(P)], steps=again(b''),
+         code=52, stdout=lambda P: b'11\n0\n', stderr=b'(52) Empty reply from server\n',
+         seen=lambda P: reused(P, post, post),
+         curl=dict(code=0, stderr=b'', stdout=lambda P: b'11\n21\n', seen=lambda P: replayed(P, post))),
+    dict(REUSE, name='https-reuse-stale-one-octet', steps=again(b'H'),
+         code=52, stdout=lambda P: b'11\n0\n', stderr=b'(52) Empty reply from server\n',
+         curl=dict(code=0, stderr=b'', stdout=lambda P: b'11\n21\n', seen=replayed)),
+    dict(REUSE, name='https-reuse-max-time', steps=deadline_steps, argv=lambda P: tls_urls(P, [
+         '--next', '-sS', '--http1.1', '-w', '%{num_connects}\n', '--cacert', 'pki/root.pem', '-m', '0.15']),
+         code=28, stdout=lambda P: b'11\n0\n', stderr_prefix=b'howl: (28) Operation timed out after ',
+         curl=dict(stderr_prefix=b'curl: (28) Operation timed out after ')),
+]
+
+
+def duplicate_ca(pki):
+    (pki / 'reuse-copy.pem').write_bytes((pki / 'root.pem').read_bytes())
+    return steps(sized(b'1'))(pki)
+
+
 def chain_take(pki, work, row, program, alias, extra):
     """One program's run of a chain row on fresh listeners; the problems found. A row gives
     exit `code` (0), howl's diagnostic after "NAME: " as `stderr`, may omit --cacert and add
@@ -583,11 +707,13 @@ def chain_take(pki, work, row, program, alias, extra):
     its `curl` entry replaces any of code, stdout, stderr (or a `stderr_prefix`) and seen for
     the reference, where the two programs are expected to differ."""
     want_of = dict(row, **row.get('curl', {})) if alias == 'curl' else row
-    listeners = {k: Listener(pki, mode) for k, mode in row['listeners'].items()}
+    listeners = {k: Listener(pki, mode, row.get('tickets', 2)) for k, mode in row['listeners'].items()}
     P = {k: v.port for k, v in listeners.items()}
     for key, path, status, target in row['redirects'](P):
         listeners[key].routes[path] = (status, target)
-    trust = ['--cacert', 'pki/root.pem'] if row.get('cacert', True) else []
+    for key, scripts in row.get('steps', lambda _: {})(pki).items():
+        listeners[key].steps.update(scripts)
+    trust = ['--cacert', row.get('ca_file', 'pki/root.pem')] if row.get('cacert', True) else []
     argv = [*extra, '-q', '-sS', *trust, *row['argv'](P)]
     try:
         got = invoke(program, alias, work, argv, extra_env=row.get('env'))
