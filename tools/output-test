@@ -103,7 +103,7 @@ def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
             env = dict.fromkeys(PROXIES, '')
             env.update(PATH='/usr/bin:/bin', SHELL='/bin/sh', HOME=str(home), LC_ALL='C')
 
-            drop = {'user': 65534, 'group': 65534, 'extra_groups': []} if permission and os.geteuid() == 0 else {}
+            drop = {'user': 65534, 'group': 65534} if permission and os.geteuid() == 0 else {}
             prior = resource.getrlimit(resource.RLIMIT_FSIZE)
             try:
                 if file_limit:
