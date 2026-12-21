@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Every contracted write-out entry is either compared or explicitly refused."""
 import importlib.util,json,pathlib,subprocess,tempfile
+import writeout_policy
 root=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('howl_fixture',root/'tests/fixture.py');f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
 scalar=['http_code','response_code','http_version','method','size_download','size_upload','size_header','num_headers','num_connects','filename_effective','url','scheme','url.scheme','urle.scheme','url_effective','redirect_url','num_redirects','referer','num_retries','content_type','urlnum']
@@ -12,7 +13,7 @@ if '--manifest' in __import__('sys').argv:
 import hashlib,sys
 if sys.platform.startswith('linux'):subprocess.run([str(root/'tools/fetch-oracle'),'--verify'],check=True)
 binary=pathlib.Path(sys.argv[sys.argv.index('--bin')+1] if '--bin' in sys.argv else root/'target/native/howl').resolve();oracle=pathlib.Path('/opt/howl-oracle/bin/curl');failed=[]
-identity={'pin':hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest(),'fixture':hashlib.sha256((root/'tests/fixture.py').read_bytes()).hexdigest(),'script':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
+identity={'pin':hashlib.sha256((root/'howl-oracle.toml').read_bytes()).hexdigest(),'fixture':hashlib.sha256((root/'tests/fixture.py').read_bytes()).hexdigest(),'script':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'output_policy':hashlib.sha256(pathlib.Path(writeout_policy.__file__).read_bytes()).hexdigest()}
 reference=None
 if not (sys.platform.startswith('linux') and oracle.exists()):
  if '--reference' not in sys.argv:raise SystemExit('a pinned write-out reference is required without the Linux oracle')
@@ -43,8 +44,14 @@ with tempfile.TemporaryDirectory(prefix='writeout-',dir=root/'target') as d:
    for name,exe in [('oracle',oracle),('howl',binary)]:
     if name=='oracle' and not (sys.platform.startswith('linux') and oracle.exists()):continue
     folder=base/name;folder.mkdir(exist_ok=True);values[name]=f.execute(exe,row,folder)
-   expected=values.get('oracle') if (sys.platform.startswith('linux') and oracle.exists()) else reference['cases'][row['name']]
-   captures[row['name']]=expected
+   raw=values.get('oracle') if (sys.platform.startswith('linux') and oracle.exists()) else reference['cases'][row['name']]
+   captures[row['name']]=raw
+   try:
+    expected=writeout_policy.expect_howl(row['name'],raw)
+   except ValueError as error:
+    failed.append(row['name']);print('FAIL '+row['name']+' '+str(error),flush=True)
+    continue
+   if expected is not raw:print('POLICY '+row['name']+' howl publishes no destination on failure',flush=True)
    good=expected==values['howl']
    if not good:failed.append(label+'-'+mode);print('FAIL writeout-'+label+'-'+mode+' '+repr(values),flush=True)
    else:print('PASS writeout-'+label+'-'+mode,flush=True)

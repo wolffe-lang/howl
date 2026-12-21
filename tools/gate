@@ -13,7 +13,7 @@ else:
 steps += [('output-native',['tools/output-test'],['build-native']),('release-cli-native',['tools/release-cli-test'],['build-native'])]
 if mode=='linux':
  steps += [('output-release',['tools/output-test','target/release/howl'],['build-release']),('output-static',['tools/output-test','target/static/howl'],['static-twice']),('release-cli-release',['tools/release-cli-test','target/release/howl'],['build-release']),('release-cli-static',['tools/release-cli-test','target/static/howl'],['static-twice'])]
-steps += [('public-text',['tools/public-text'],[])]
+steps += [('writeout-output-policy-test',['python3','-I','ci/writeout-output-test.py'],[]),('public-text',['tools/public-text'],[])]
 status={}
 for name,args,needs in steps:
  if any(status.get(n)!=0 for n in needs):

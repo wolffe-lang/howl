@@ -36,8 +36,12 @@ destination is absent. A final symbolic link is refused instead of opening its
 target for output. Successful replacement still clobbers a regular destination
 unless `--no-clobber` was requested. Stdout, explicit resume and header logging
 are not transactional. `tools/output-test` checks independent curl and howl
-projections; the unchanged timeout/trailer captures compare every byte except
-for the explicitly named partial output records that howl does not publish.
+projections; the unchanged timeout, trailer and write-out captures compare
+every byte except for the explicitly named partial output records that howl
+does not publish. In `writeout-filename_effective-truncated`, both programs
+print `body` as `%{filename_effective}` and exit 18; only curl leaves the
+partial file `body`. The write-out name on failure is not proof that a file
+was published.
 
 ## One prefix on output failure
 
