@@ -359,6 +359,9 @@ class Listener:
                         time.sleep(pause)
                     if reply:
                         conn.sendall(reply)
+                    if close == 'transport':
+                        socket.socket(fileno=conn.detach()).close()
+                        return
                     if close:
                         try:
                             conn = conn.unwrap()
@@ -701,6 +704,38 @@ CHAIN_ROWS += [
          '--next', '-sS', '--http1.1', '-w', '%{num_connects}\n', '--cacert', 'pki/root.pem', '-m', '0.15']),
          code=28, stdout=lambda P: b'11\n0\n', stderr_prefix=b'howl: (28) Operation timed out after ',
          curl=dict(stderr_prefix=b'curl: (28) Operation timed out after ')),
+]
+
+
+# Give the peer the same application data, then independently select the
+# endpoint's shutdown. unwrap sends close_notify; the raw close does not.
+CLOSE_HEADER = b'HTTP/1.1 200 OK\r\nConnection: close\r\n'
+CLOSE_BODY = b'abc'
+CLOSE_ROW = dict(listeners={'A': 'tls'}, redirects=lambda P: [],
+                 argv=lambda P: [f'https://localhost:{P["A"]}/end'],
+                 seen=lambda P: {'A': [('tls', [get('/end', f'localhost:{P["A"]}')])]},
+                 stdout=lambda P: CLOSE_BODY)
+
+
+def ending(fields, body, kind):
+    return lambda _: {'A': {'/end': lambda n: (CLOSE_HEADER + fields + b'\r\n' + body, kind, 0)}}
+
+
+CHAIN_ROWS += [
+    dict(CLOSE_ROW, name='https-close-delimited-authenticated',
+         steps=ending(b'', CLOSE_BODY, True)),
+    dict(CLOSE_ROW, name='https-close-delimited-transport-end',
+         steps=ending(b'', CLOSE_BODY, 'transport'), code=56,
+         stderr=b'(56) TLS response ended without close_notify\n',
+         curl=dict(stderr_prefix=b'curl: (56) ')),
+    dict(CLOSE_ROW, name='https-close-length-complete-without-alert',
+         steps=ending(b'Content-Length: 3\r\n', CLOSE_BODY, 'transport')),
+    dict(CLOSE_ROW, name='https-close-chunks-complete-without-alert',
+         steps=ending(b'Transfer-Encoding: chunked\r\n', b'3\r\nabc\r\n0\r\n\r\n', 'transport')),
+    dict(CLOSE_ROW, name='https-close-length-short-with-alert',
+         steps=ending(b'Content-Length: 4\r\n', CLOSE_BODY, True),
+         code=18, stderr=b'(18) end of response with 1 bytes missing\n',
+         curl=dict(code=18, stderr_prefix=b'curl: (18) ')),
 ]
 
 
