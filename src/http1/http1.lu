@@ -2,10 +2,10 @@ use std.net
 use std.time
 use std.x.crypto.sha2
 use std.x.tls.client
+use filesink
 // RFC 9110/9112 framing; curl manual and recorded black-box cases.
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
 use https
-use filesink
 use options
 use url
 
@@ -337,7 +337,7 @@ pub fn open_sink(mut out: Sink) -> () ! Errors {
     if out.append {
         out.fd = fs_open_mode(out.path, 2) else |_| { return Write }
     } else if out.body {
-        stage_body(mut out)
+        if !stage_body(mut out) { return }
     } else {
         out.fd = fs_create(out.path) else |_| { return Write }
     }
