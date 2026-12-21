@@ -123,7 +123,7 @@ def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
             err = p.stderr
             if diag is not None and err != diag:
                 problems.append(f'stderr {err!r}; expected {diag!r}')
-            if code == 0 and err:
+            if diag is None and code == 0 and err:
                 problems.append(f'unexpected stderr {err!r}')
             got = items(cwd)
             bad = []
