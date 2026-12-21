@@ -1,0 +1,32 @@
+Ordinary named output: successful -o/-O still replaces a prior regular file,
+matching curl. Stage in an exclusive sibling and rename only after the last
+successful attempt, including on default overwrite. No failed/short/timed-out
+transfer should change an old regular destination or leave a new partial file
+under the final name. A final symlink is never followed; a directory is not
+replaced. Device output to /dev/null and /dev/full remains direct. stdout,
+explicit -C resume and diagnostic -D are streaming, not named body publication.
+
+--no-clobber chooses the first free candidate at publication: name.1 through
+name.9999, or name-1.ext through name-9999.ext per curl 8.23.0's manual. Use an
+exclusive publication primitive, not an existence check followed by rename.
+--clobber reverses it and permits replacing an existing regular -OJ target.
+Without an explicit choice, -OJ refuses an existing Content-Disposition name.
+--remove-on-error leaves no failed output and never removes a previous file;
+that safer default already applies to named bodies. No-clobber and
+remove-on-error each reject --continue-at. stdout still emits the received
+prefix before an error, with or without either flag.
+
+Unchanged-client predictions (exact FAIL row names, not curl output):
+  FAIL output-short-existing
+  FAIL output-short-new
+  FAIL output-remove-on-error
+  FAIL output-no-clobber-extension
+  FAIL output-no-clobber-extensionless
+  FAIL output-clobber-after-no-clobber
+  FAIL output-symlink
+  FAIL output-file-limit
+  FAIL output-full-filesystem
+  FAIL output-stdout-remove-on-error
+The existing directory, permission, normal overwrite and stdout controls
+stay green. The full-filesystem row requires a dedicated, small tmpfs;
+/dev/full and per-file length limits are separate write-error controls.
