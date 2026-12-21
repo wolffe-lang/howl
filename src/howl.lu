@@ -485,6 +485,13 @@ fn fetch(
                 return 2
             },
         }
+        if endpoint.secure && next.starts_with("http:") {
+            // The Location is visible to write-out, but it is not an effective URL or a followed hop.
+            r.redirect = copy next
+            r.redirects -= 1
+            diagnostic(o, 1, "HTTPS-to-HTTP redirect refused")
+            return 1
+        }
         r.effective = copy next
         if next.starts_with("ftp:") {
             diagnostic(o, 1, "Protocol \"ftp\" is disabled (in redirect)")
