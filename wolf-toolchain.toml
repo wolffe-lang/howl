@@ -2,6 +2,7 @@
 # bundles the exact standard-library revision below; no unpinned dependency.
 [wolf]
 version = "0.2.43"
+version_line = "wolf 0.2.43 (wolfgang, pin 4d7602b)"
 aarch64-apple-darwin = "225949d0c7c5abc657429415a1c04424ff43ca990aa57686a0e224eac71205a4"
 x86_64-unknown-linux-gnu = "578280f71544b45ec8cf941cbf4064ae1680602cc83409064fc34670a5cbd2cb"
 aarch64-unknown-linux-gnu = "6714e34d4de0b91aa69b1e9ef486b19071f4367e04db122eb768f3f97630e3c9"

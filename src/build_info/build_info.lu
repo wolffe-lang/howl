@@ -1,0 +1,3 @@
+// The supported build tools replace this module in their private source copy.
+pub fn version() -> str { "0.1.0+dev" }
+pub fn compiler() -> str { "Compiler: build with tools/build to record the pin" }

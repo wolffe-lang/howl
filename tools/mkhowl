@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Build twice at the same paths and inspect ELF instead of trusting ldd."""
 import hashlib,json,os,pathlib,shlex,shutil,struct,subprocess
+from build_inputs import source_snapshot
 root=pathlib.Path(__file__).resolve().parent.parent
-subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
 out=root/'target/static';(out/'bin').mkdir(parents=True,exist_ok=True)
 cc=shutil.which('cc')
 if not cc:raise SystemExit('a static C linker is required')
 wrapper=out/'bin/cc';wrapper.write_text('#!/bin/sh\nexec '+shlex.quote(cc)+' -static "$@"\n');wrapper.chmod(0o755)
-env=dict(os.environ,PATH=str(out/'bin')+os.pathsep+os.environ['PATH'],WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
+wolf,env=source_snapshot(root,out)
+env['PATH']=str(out/'bin')+os.pathsep+os.environ['PATH']
 binary=out/'howl';digests=[]
 for _ in range(2):
- subprocess.run([str(root/'.wolf-bin/wolf'),'build','--release','--no-cache','--deny-warnings','src/howl.lu','-o',str(binary)],cwd=root,env=env,check=True)
+ subprocess.run([str(wolf),'build','--release','--no-cache','--deny-warnings','src/howl.lu','-o',str(binary)],cwd=out,env=env,check=True)
  digests.append(hashlib.sha256(binary.read_bytes()).hexdigest())
 if digests[0]!=digests[1]:raise SystemExit('static builds differ')
 b=binary.read_bytes()
