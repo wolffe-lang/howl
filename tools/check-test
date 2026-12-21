@@ -3,10 +3,13 @@
 a named red. A control unit that always traps must be judged failed in every
 tier, so a tier that cannot fail is itself a red row."""
 import json,os,pathlib,subprocess,sys,tempfile
+from tls_boundary import apply as apply_tls_boundary
 root=pathlib.Path(__file__).resolve().parent.parent
 subprocess.run([str(root/'tools/fetch-toolchain'),'--verify'],check=True)
 (root/'target/tests').mkdir(parents=True,exist_ok=True)
-env=dict(os.environ,WOLF_STD=str(root/'.wolf-bin/std'),SHELL='/bin/sh')
+std=root/'target/tests/std'
+apply_tls_boundary(root/'.wolf-bin/std',std)
+env=dict(os.environ,WOLF_STD=str(std),SHELL='/bin/sh')
 wolf=str(root/'.wolf-bin/wolf');lupin=str(root/'.wolf-bin/lupin')
 def verdict(output):
  """The verdict in the last line of a checked run's JSON report, or "" without one."""

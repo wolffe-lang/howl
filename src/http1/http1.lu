@@ -368,7 +368,7 @@ pub fn finish_sink(mut out: Sink) -> bool {
     }
     out.path = copy installed
     // Rename consumed the sibling; an exclusive link leaves it for cleanup.
-    remove_stage(mut out)
+    if policy == filesink.REPLACE { out.sibling = "" } else { remove_stage(mut out) }
     true
 }
 

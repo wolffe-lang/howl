@@ -99,7 +99,7 @@ jobs:
         env:
           HOWL_REV: ${{ github.sha }}
         run: |
-          docker run --network none --cpus 2 --memory 6g --memory-swap 6g --pids-limit 256 -e HOWL_REV -v "$PWD:/work" howl-ready tools/gate linux
+          docker run --network none --cpus 2 --memory 6g --memory-swap 6g --pids-limit 256 --tmpfs /output-full:rw,size=2m,mode=0700 -e HOWL_TEST_ENOSPC_ROOT=/output-full -e HOWL_REV -v "$PWD:/work" howl-ready tools/gate linux
       - name: Keep exact byte captures and measurements
         if: always()
         uses: actions/upload-artifact@v4
