@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import tomllib
 
+from tls_boundary import apply as apply_tls_boundary
+
 
 def source_snapshot(root, out):
     toolchain = root / '.wolf-bin'
@@ -29,4 +31,7 @@ def source_snapshot(root, out):
                     f'pub fn version() -> str {{\n    "{version}"\n}}\n\n'
                     '/// Compiler identity observed after verifying the staged toolchain.\n'
                     f'pub fn compiler() -> str {{\n    "{compiler_line}"\n}}\n')
+    std = out / 'std'
+    apply_tls_boundary(toolchain / 'std', std)
+    env['WOLF_STD'] = str(std)
     return wolf, env

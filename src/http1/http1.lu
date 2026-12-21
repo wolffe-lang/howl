@@ -47,6 +47,8 @@ pub error Errors = {
     Handshake(str),
     /// A protected record after the handshake failed; the library's word.
     Receive(str),
+    /// A close-delimited HTTPS body did not end with a verified close_notify.
+    TlsTruncated,
     /// A trust file with no usable certificate (curl's 77).
     Untrusted(str),
     /// No trust file: no --cacert, no variable, no system bundle (77).
@@ -378,6 +380,7 @@ struct Wire {
     replied: bool,
     /// The response framing was unambiguous enough to keep this TLS link.
     framed: bool,
+    notified: bool,
 }
 
 /// RFC 8446 5.1: a record's plaintext is at most 2^14 bytes.
@@ -406,8 +409,12 @@ fn plain() -> client.Client {
 /// The plaintext of the next TLS application record with content.
 fn record(mut s: Wire) -> List[byte] ! Errors {
     loop {
-        let data = client.read(mut s.tls) else |e| match e {
+        let data = client.read_with_close(mut s.tls) else |e| match e {
             closed => { return closed },
+            close_notify => {
+                s.notified = true
+                return closed
+            },
             timeout => { return timeout },
             io => { return io },
             bad_record_mac => { return Receive("bad_record_mac") },
@@ -832,6 +839,7 @@ fn write_body(
         if binary_size > 0 { return Binary(binary_size) }
         if finished || took == 0 {
             if left > 0 { return Short(left) }
+            if count < 0 && s.secure && !s.notified { return TlsTruncated }
             return done
         }
         done += took
@@ -1342,6 +1350,7 @@ fn attempt(
         at: 0,
         replied: false,
         framed: true,
+        notified: false,
     }
     if secure { for _ in 0..RECORD_LIMIT { (mut c.held).push(0 as byte) } }
     var state = SPENT
@@ -1667,6 +1676,11 @@ fn converse(
     // Measured: a reply leaves the connection open when it is HTTP/1.1 without
     // Connection: close, or HTTP/1.0 with Connection: keep-alive; the
     // request's own Connection field does not matter.
+    // A TLS close cannot finish a response header, even when authenticated.
+    if s.secure && ended {
+        if !s.notified { return TlsTruncated }
+        return io
+    }
     let open = !ended && !closing && (stats.version == "1.1" || stats.version == "1.0" && alive)
     let bodiless = o.head || status == 204 || status == 304
     if s.secure {

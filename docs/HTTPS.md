@@ -228,15 +228,28 @@ the alert's description.
   `--tlsv1.x`, `--tls-max` and the other TLS options stay refused by name as
   options not yet in the table.
 
+## Ending the response body
+
+A response without a Content-Length or final chunk relies on its connection
+ending to mark the body complete. Over HTTPS, howl requires an authenticated
+TLS `close_notify` for that ending. A bare transport EOF fails with exit 56
+and `NAME: (56) TLS response ended without close_notify`; stdout may already
+contain bytes. The pinned curl is tested for this exit class beside howl; its
+OpenSSL text is not copied. A complete Content-Length or chunk stream does
+not depend on the connection ending. A short Content-Length still fails with
+18 even when followed by an authenticated alert.
+
+Supported builds use a digest-guarded source copy of the pinned standard
+library. The small read-boundary adapter tells howl how the existing TLS
+reader ended after record authentication. It does not replace or modify
+the handshake, certificate verification, or record protection.
+
 ## Not matched yet (no row claims these)
 
 - A redirect between two different DNS names over TLS: the rows can name only
   `localhost` for TLS without `--resolve`, which is not in the option table
   yet, so no row moves between two TLS names; the hop from `127.0.0.1` to
   `localhost` shows each hop certified by its own host.
-- A close-delimited body over TLS ends at the server's close_notify or at a
-  bare end of stream alike; the bundled library does not tell them apart, so
-  curl's exit 56 for a stream cut without close_notify is not matched.
 - A certificate with more than one fault: the bundled library judges the
   leaf's validity window first, then its name, then builds the path, so a leaf
   for the wrong host from an unknown issuer is reported as `name_mismatch`,
