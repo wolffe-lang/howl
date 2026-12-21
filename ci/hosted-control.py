@@ -11,6 +11,10 @@ CASES = [('output', ('tools/output-test',), ('output-header-literal-dash-retry',
 def accepted(role, status, text, expected, live):
     if role == 'version':
         return status == 1 and text.splitlines() == list(expected)
+    if role == 'output':
+        reasons = [line for line in text.splitlines() if line.startswith('FAIL output-header-literal-dash-retry' + ':')]
+        if reasons != ["FAIL output-header-literal-dash-retry: howl: files differ: ['-']; names [], expected ['-']"]:
+            return False
     got = re.findall(r'^FAIL ([^ :\n]+)(?=[: \n]|$)', text, re.M)
     return status == 1 and sorted(got) == sorted(expected) and (not live or 'oracle=pinned' in text)
 

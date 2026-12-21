@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 961c6fc4b13ffdd7b91f34a14a202ffc98d01271
+          test "$(git rev-parse HEAD^)" = 2a0a929b0aacca76650a27aab4533b50b21352f1
       - uses: actions/cache@v4
         with:
           path: .downloads

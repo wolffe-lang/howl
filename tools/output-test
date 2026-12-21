@@ -103,7 +103,7 @@ def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
             env = dict.fromkeys(PROXIES, '')
             env.update(PATH='/usr/bin:/bin', SHELL='/bin/sh', HOME=str(home), LC_ALL='C')
 
-            drop = {'user': 65534, 'group': 65534, 'extra_groups': []} if permission and os.geteuid() == 0 else {}
+            drop = {'user': 65534, 'group': 65534} if permission and os.geteuid() == 0 else {}
             prior = resource.getrlimit(resource.RLIMIT_FSIZE)
             try:
                 if file_limit:
@@ -123,7 +123,7 @@ def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
             err = p.stderr
             if diag is not None and err != diag:
                 problems.append(f'stderr {err!r}; expected {diag!r}')
-            if code == 0 and err:
+            if diag is None and code == 0 and err:
                 problems.append(f'unexpected stderr {err!r}')
             got = items(cwd)
             bad = []
@@ -171,9 +171,11 @@ row('output-no-clobber-extensionless', ['--no-clobber', '-o', 'out'], 0,
 row('output-clobber-after-no-clobber', ['--no-clobber', '--clobber', '-o', 'out'], 0,
     {'out': BODY}, before={'out': OLD})
 # A server-supplied basename of "-" is a file, not the user's stdout token.
+# The failed attempt reports its short body; only the successful retry publishes.
 # Red before the owned-fd fix: exit 0 but no final '-' after retrying.
 row('output-header-literal-dash-retry', ['-OJ', '--retry', '1', '--retry-all-errors', '--retry-delay', '0.001'],
     0, {'-': BODY}, short=True, retry=True, curl=False,
+    diag=b'howl: (18) end of response with 7 bytes missing\n',
     header=b'Content-Disposition: attachment; filename="-"')
 row('output-header-clobber', ['--clobber', '-OJ'], 0, {'out': BODY}, before={'out': OLD},
     header=b'Content-Disposition: attachment; filename=out')
