@@ -1,0 +1,15 @@
+Close-delimited HTTPS, RFC 9112 section 6.3 and RFC 8446 section 6.1.
+A close-delimited body has no independent framing check. Treat an authenticated
+close_notify as its end and a transport EOF without it as truncation. The exit
+class is 56, with `NAME: (56) TLS response ended without close_notify`.
+A body with an independently established length or terminating chunk does not
+require an extra read for close_notify. A short Content-Length remains exit 18.
+Neither certificate verification nor the TLS record protection changes.
+
+The red-first control before distinguishing the end reports:
+  FAIL https-close-delimited-transport-end
+The fixed client reports PASS for that row and the authenticated close,
+complete Content-Length, complete chunked and short Content-Length controls.
+The same loopback server/requests are used for the pinned curl projection: the
+transport end of the close-delimited reply is expected to be class 56. Curl's
+own OpenSSL diagnostic words are not howl's program contract.
