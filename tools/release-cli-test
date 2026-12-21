@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""CLI release identity, documentation census and fail-before-transfer rows."""
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+root = pathlib.Path(__file__).resolve().parent.parent
+binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else root / 'target/native/howl').resolve()
+source = (root / 'src/options/options.lu').read_text()
+manifest = (root / 'src/wolf.pkg').read_text()
+(version,) = re.findall(r'^\s*version:\s*"([^"]+)"', manifest, re.M)
+pin = tomllib.loads((root / 'wolf-toolchain.toml').read_text())
+specs = re.findall(r'spec\("([^"]+)", "[^"]+", "([^"]*)", (true|false)\)', source)
+longs = {name for name, _, _ in specs}
+shorts = {short for _, short, _ in specs if short}
+known_longs = set(''.join(re.findall(r'"([^"]*)"', source.split('fn curl_names() -> str {', 1)[1].split('}', 1)[0])).split())
+(known_shorts,) = re.findall(r'fn curl_shorts\(\) -> str \{ "([^"]+)" \}', source)
+failed = []
+
+
+def check(name, got, want):
+    if got != want:
+        print(f'FAIL {name}: got {got!r}; want {want!r}')
+        failed.append(name)
+    else:
+        print('PASS ' + name)
+
+
+with tempfile.TemporaryDirectory(prefix='release-cli-', dir=root / 'target') as work:
+    work = pathlib.Path(work)
+    home = work / 'home'
+    home.mkdir()
+
+    def invoke(*args):
+        p = subprocess.run([binary, *args], cwd=work, capture_output=True, text=True, timeout=5,
+                           env={'HOME': str(home), 'SHELL': '/bin/sh', 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
+        return p.returncode, p.stdout, p.stderr
+
+    status, out, err = invoke('-q', '--version')
+    check('release-version', (status, out.splitlines()[:1], err), (0, ['howl ' + version], ''))
+    compiler = pin['wolf'].get('version_line', 'wolf ' + pin['wolf']['version'])
+    check('release-compiler-pin', [line for line in out.splitlines() if line.startswith('Compiler:')],
+          ['Compiler: ' + compiler])
+    for flag in ('--help', '-h', '--manual'):
+        status, out, err = invoke('-q', flag)
+        check('help-action-' + flag, (status, err, out.startswith('Usage: howl ')), (0, '', True))
+    check('help-protocol-scope', all(hint in out for hint in (
+        'verified TLS 1.3', 'no HTTPS-to-HTTP redirects', 'No HTTP/2', 'DNS is not bounded')), True)
+    check('help-output-safety', all(hint in out for hint in ('can overwrite', 'partial files')), True)
+    help_specs = re.findall(r'^  --([^ ,\n]+)(?:, -([^ \n]+))?( VALUE)?$', out, re.M)
+    check('help-options-match-parser', sorted((name, short, bool(value)) for name, short, value in help_specs),
+          sorted((name, short, value == 'true') for name, short, value in specs))
+
+    # No normal network response could satisfy these tuples. The missing host
+    # target is also a negative guard if parsing were ever to start a transfer.
+    cli = ['--' + option for option in sorted(known_longs - longs)]
+    cli += ['-' + short for short in sorted(set(known_shorts) - shorts)]
+    for option in cli:
+        want = f'howl: not yet implemented: {option}\n'
+        check('cli-refusal-' + option, invoke('-q', 'http://127.0.0.1:0/', option), (2, '', want))
+        (work / 'refusal.cfg').write_text(option + '\n')
+        check('config-refusal-' + option, invoke('-q', 'http://127.0.0.1:0/', '-K', 'refusal.cfg'),
+              (2, '', want.rstrip('\n') + ' (refusal.cfg:1)\n'))
+
+raise SystemExit(bool(failed))
