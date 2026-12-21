@@ -1,0 +1,22 @@
+First release contract
+
+The build must report the version in src/wolf.pkg and the exact digest-pinned
+compiler on --version; the first line must still be `howl 0.1.0`. The help must
+name the supported options, the verified TLS 1.3 subset, the cleartext redirect
+boundary and the existing file-output semantics. CLI and config options that
+are recognized but unsupported must exit 2 before starting any transfer.
+
+On the unchanged client, the new CLI rows are expected to print:
+  FAIL release-compiler-pin
+  FAIL help-protocol-scope
+  FAIL help-options-match-parser
+  FAIL help-output-safety
+
+With the revised HTTPS expectations the unchanged client is expected to print:
+  FAIL https-redir-private-fields-to-http
+  FAIL https-redir-to-http
+  FAIL https-redir-auto-referer
+
+A separate release control changes the manifest version while leaving the
+0.1.0 changelog and intended tag in place. The validator must print:
+  FAIL release-version: v0.1.0 disagrees with src/wolf.pkg: ['0.1.1']
