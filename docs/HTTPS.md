@@ -29,8 +29,8 @@ PKI made fresh for each take; no row reaches the public internet.
 
 ## What howl promises on the same fixture as the reference curl
 
-Exit codes and stdout match the pinned curl 8.23.0 on the same server, PKI and
-argv. The diagnostic text is howl's own one-line stage and reason, never a
+For the rows in this table, exit codes and stdout match the pinned curl
+8.23.0 on the same server, PKI and argv. The diagnostic text is howl's own one-line stage and reason, never a
 copy of an OpenSSL verify string: howl does not run OpenSSL, so it does not
 claim an OpenSSL result. NAME is the invocation's basename.
 
@@ -71,18 +71,19 @@ direction, as one that changes the host or the port does.
 
 - A kept connection carries a later request only when the scheme, host and
   port match. For HTTPS the trust settings must match as well.
-- `-L` from `https://` to `http://` is followed, as the reference follows it.
-  The cleartext hop gets no custom `Authorization`, `Cookie` or `Host` field
-  when its scheme differs from the first URL's. With `-e ';auto'` it gets a
-  `Referer` naming the `https://` URL, as the reference sends it.
+- `-L` does not follow a redirect from HTTPS to HTTP. It exits 1 with
+  `NAME: (1) HTTPS-to-HTTP redirect refused` (subject to `-s`/`-S`), with no
+  connection to the HTTP target and no opt-in. `%{url_effective}` stays at the
+  last URL fetched, `%{redirect_url}` names the refused target, and
+  `%{num_redirects}` counts only followed redirects in this case.
 
-| Row | Fixture | Both programs |
+| Row | Fixture | Expected |
 |---|---|---|
-| http then https on one port | two URLs, `http://localhost:P/one` then `https://localhost:P/two`, one port speaking both | two connections, the second TLS; both bodies; `%{num_connects}` 1 each |
-| https then http on one port | the same, in the other order | two connections, the first TLS |
-| private fields on a downgrade | `https://localhost:P/go` answers 302 to `http://localhost:P/fetch`, with `-H Authorization` and `-H Cookie` | the second request carries neither |
-| downgrade followed | `https://localhost:A/go` answers 302 to `http://127.0.0.1:C/fetch` | exit 0, one redirect, two connections, `%{scheme}` `http` |
-| automatic referer on a downgrade | the same with `-e ';auto'` | the cleartext request names the `https://` URL in `Referer` |
+| http then https on one port | two explicitly listed URLs, `http://localhost:P/one` then `https://localhost:P/two` | both clients: two connections, the second TLS; both bodies; `%{num_connects}` 1 each |
+| https then http on one port | the same, in the other order | both clients: two connections, the first TLS; these are separate user-supplied URLs, not a redirect |
+| private fields on a downgrade | HTTPS replies 302 to HTTP with explicit Authorization and Cookie on the first request | howl: no cleartext connection; curl: sends the cleartext request without those fields |
+| downgrade refused | HTTPS replies 302 to an HTTP listener | howl: exit 1 with the first connection and no followed hop; curl: exit 0, one followed redirect and two connections |
+| automatic referer | the same with `-e ';auto'` | howl: no cleartext connection; curl: sends the first URL as Referer |
 
 ## Redirects into https
 

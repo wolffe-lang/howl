@@ -6,8 +6,8 @@ dependency is wolf-std. The behavioral reference is a signed, digest-pinned curl
 
 ## First light
 
-This is an experimental cleartext HTTP/1.1 GET/HEAD implementation, not yet a
-replacement for curl. It streams content-length, chunked and close-delimited
+This is an experimental HTTP/1.1 client for cleartext HTTP and a limited,
+verified HTTPS subset. It is not a replacement for curl. It streams content-length, chunked and close-delimited
 bodies to stdout or a file in bounded chunks, including binary data. The
 measured malformed-framing cases (invalid lengths, chunk sizes or terminators,
 early EOF, over-long lines and header blocks) fail with the reference's exit
@@ -46,7 +46,9 @@ target/native/howl -sS -o page.html http://127.0.0.1:8080/page
 ```
 
 `--help` and `--version` describe howl, not curl. Diagnostics use the invocation
-basename. The exact approved identity and oracle-bug differences are documented
+basename. Supported builds record the verified compiler in `--version`. See
+[exit statuses and file-output behavior](docs/EXIT-STATUS.md) before downloading
+to an existing path. The exact approved identity and oracle-bug differences are documented
 in [DIVERGENCES](docs/DIVERGENCES.md).
 
 The initial write-out scalars include `http_code`/`response_code`, `http_version`,
@@ -63,8 +65,9 @@ reference comparisons use `-sS`, not an assertion about a default progress meter
 
 HTTPS fetches `https://` URLs over TLS 1.3, trusting the `--cacert` file, else
 the file `CURL_CA_BUNDLE` or `SSL_CERT_FILE` names, else the system's bundle,
-and `-L` follows redirects into and out of `https://`, each hop certified by its
-own host; [HTTPS](docs/HTTPS.md) states what it offers, what it refuses and what
+and `-L` follows redirects into or within `https://`, each TLS hop certified
+for its own host. It refuses a redirect from HTTPS to HTTP before dialing the
+target; [HTTPS](docs/HTTPS.md) states what it offers, what it refuses and what
 it does not match yet. Other TLS options, HTTP/2,
 compression, authentication, cookies and proxies are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
@@ -84,6 +87,13 @@ presentation and dial routing, selects root-source metadata, and compares cache
 intent. It performs no file loading, directory scan or certificate validation.
 Only measured cache/source transitions qualify; others remain explicitly
 unqualified. This layer also leaves all TLS and routing CLI flags disabled.
+
+## Installing
+
+When a release is published, its [release page](https://github.com/wolffe-lang/howl/releases)
+will carry archives and SHA-256 sidecars for Linux x86-64 and macOS arm64. Compare
+the archive's SHA-256 with its sidecar before extracting, and install the
+executable as `howl` only. No published package is assumed here.
 
 ## Tests and reproducible builds
 

@@ -131,6 +131,15 @@ The default User-Agent is `howl/0.1.0` instead of `curl/8.23.0`. The request
 comparison substitutes this one field value only. Custom header values and
 header order remain byte comparisons. No other request field is normalized.
 
+## HTTPS redirects to cleartext
+
+With `-L`, the pinned curl follows an HTTPS redirect to HTTP. Howl refuses it
+with exit 1 and `NAME: (1) HTTPS-to-HTTP redirect refused` before opening the
+cleartext connection. This also means no automatic Referer or request body is
+sent to that target. The rule does not prevent a separate `http://` URL
+explicitly listed by the user. `tools/https-test` retains both clients'
+results, including the connection trace, in the three HTTPS-to-HTTP rows.
+
 ## Redirect targets howl cannot follow yet
 
 A target with user information stops with exit 2 and
@@ -331,4 +340,4 @@ These are not divergences, and remain discoverable here:
 Runtime-dependent timing/endpoint fields and TLS-specific refusal names have
 separate, narrowly typed comparison contracts when those features arrive. They
 are not a blanket stderr, write-out, or JSON normalization rule, and neither
-TLS nor compression is part of the first light.
+HTTP/2 nor compression is part of this release.
