@@ -34,12 +34,30 @@ and [HTTPS](HTTPS.md) for verification and transport limits.
 
 ## Output files
 
-Ordinary `-o` and `-O` writes can truncate an existing file once response
-processing opens it; `-D` can truncate its header file before the first
-request. `-OJ` refuses an existing name supplied by Content-Disposition, but
-can still overwrite a URL-derived fallback when there is no usable header
-name. None is an atomic download; a failed transfer can leave an empty or
-partial file. Resuming with `-C` writes into a file by byte offset, not by
-checking integrity. Use a new directory or name for a download, check status
-and any expected digest, then move it into place. `--no-clobber` and
-`--remove-on-error` are not implemented.
+Ordinary `-o` and `-O` downloads write to a private temporary sibling. The
+completed file is flushed and installed only after the successful final
+attempt. The default still replaces an existing writable regular file on
+success; an interrupted or failed transfer leaves the old file untouched, or
+leaves no final file when there was none. A symbolic link at the destination
+is refused rather than followed; an existing directory is not replaced.
+An atomic replacement changes the destination inode (other hard links still
+name the previous file). Use a destination directory you trust; this is not a
+power-loss guarantee for the filesystem's directory metadata. A process that
+cannot clean up on termination may leave a hidden `.howl-part-*` sibling, not
+partial data under the final name.
+
+`--no-clobber` chooses another name instead of replacing: `out.1`, `out.2`, …,
+or `image-1.jpg`, `image-2.jpg`, … for a name with an extension. Howl tries
+through 9999, refusing rather than replacing an existing entry. The installed
+name is reported by `%{filename_effective}`. `--clobber` restores replacement
+and also allows overwriting a regular file named by `-OJ` from
+Content-Disposition (which otherwise refuses a collision; the URL-derived
+fallback follows the ordinary default). `--remove-on-error` is accepted and
+is already the default policy for ordinary named bodies: it never removes a
+pre-existing destination. `--continue-at` cannot combine with `--no-clobber`
+or `--remove-on-error`.
+
+Stdout (including `-o -`), `-D` header logging, and explicit `-C` resume stream
+in place; they may keep bytes already written on failure. Resume is by offset,
+not an integrity check. The explicit `/dev/null` and `/dev/full` sinks are
+streaming devices, not files to replace.

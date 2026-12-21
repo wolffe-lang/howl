@@ -48,7 +48,9 @@ target/native/howl -sS -o page.html http://127.0.0.1:8080/page
 `--help` and `--version` describe howl, not curl. Diagnostics use the invocation
 basename. Supported builds record the verified compiler in `--version`. See
 [exit statuses and file-output behavior](docs/EXIT-STATUS.md) before downloading
-to an existing path. The exact approved identity and oracle-bug differences are documented
+to an existing path. Ordinary named bodies are staged privately and replace a
+regular destination only after success; `--no-clobber` picks a new name and
+`--remove-on-error` has this same preservation guarantee. The exact approved identity and oracle-bug differences are documented
 in [DIVERGENCES](docs/DIVERGENCES.md).
 
 The initial write-out scalars include `http_code`/`response_code`, `http_version`,

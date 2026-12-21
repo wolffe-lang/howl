@@ -10,8 +10,12 @@ cookies, authentication options and automatic decompression are not included.
   options and file-output limits in `--help`.
 - Refuse a redirect from HTTPS to HTTP before opening its target; there is no
   opt-in in this version.
-- Preserve the measured file-output behavior: ordinary writes can overwrite
-  existing files, and a failed transfer can leave partial files.
+- Publish ordinary named downloads only after a successful transfer. Preserve
+  overwrite of regular destinations on success, and support `--no-clobber`,
+  `--clobber` and `--remove-on-error`. Refuse final symbolic links for ordinary
+  replacement; stdout, explicit resume and header logs still stream.
+- Require authenticated TLS shutdown to end a close-delimited HTTPS body. A bare
+  transport EOF in such a body is exit 56.
 
 - Reuse HTTPS connections for the same origin and trust policy after a fully
   read reply. `%{num_connects}` counts only new dials. An old socket that

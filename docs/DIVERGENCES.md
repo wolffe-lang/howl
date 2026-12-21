@@ -25,6 +25,20 @@ Invoked as `curl`, howl prints `curl:`. Invoked as `other-client`, it prints
 The ordinary byte-comparison harness invokes both programs as `curl`.
 Help, manual and version descriptions are howl's own, not copied curl prose.
 
+## Failed named downloads do not replace a destination
+
+The pinned curl writes into an ordinary named file as it receives data. A
+short body or expired deadline can leave it partial; `--remove-on-error`
+removes the failed file even if it existed before the transfer started. Howl
+stages the ordinary body separately by default and installs it only on
+success. After either failure an old destination stays byte for byte, or a new
+destination is absent. A final symbolic link is refused instead of opening its
+target for output. Successful replacement still clobbers a regular destination
+unless `--no-clobber` was requested. Stdout, explicit resume and header logging
+are not transactional. `tools/output-test` checks independent curl and howl
+projections; the unchanged timeout/trailer captures compare every byte except
+for the explicitly named partial output records that howl does not publish.
+
 ## One prefix on output failure
 
 For an HTTP body written to `/dev/full`, the oracle returns 23 and prints these
