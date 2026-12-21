@@ -25,6 +25,8 @@ def source_snapshot(root, out):
     shutil.copytree(root / 'src', src)
     info = src / 'build_info/build_info.lu'
     compiler_line = f'Compiler: {compiler}'
-    info.write_text(f'pub fn version() -> str {{ "{version}" }}\n'
-                    f'pub fn compiler() -> str {{ "{compiler_line}" }}\n')
+    info.write_text('/// Package version read from the manifest.\n'
+                    f'pub fn version() -> str {{\n    "{version}"\n}}\n\n'
+                    '/// Compiler identity observed after verifying the staged toolchain.\n'
+                    f'pub fn compiler() -> str {{\n    "{compiler_line}"\n}}\n')
     return wolf, env

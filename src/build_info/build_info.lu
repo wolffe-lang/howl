@@ -1,3 +1,11 @@
 // The supported build tools replace this module in their private source copy.
-pub fn version() -> str { "0.1.0+dev" }
-pub fn compiler() -> str { "Compiler: build with tools/build to record the pin" }
+
+/// Package version; a direct build outside the build tools is a dev build.
+pub fn version() -> str {
+    "0.1.0+dev"
+}
+
+/// Compiler provenance for this build.
+pub fn compiler() -> str {
+    "Compiler: build with tools/build to record the pin"
+}
