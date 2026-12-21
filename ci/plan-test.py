@@ -117,7 +117,26 @@ class Plan(unittest.TestCase):
         self.assertIn("'ci/plan-test.py'", (ROOT / 'tools' / 'gate').read_text())
 
 
+class Verdict(unittest.TestCase):
+    def test_requires_the_planned_jobs(self):
+        tail = WORKFLOW.read_text().split('  tier:\n', 1)[1]
+        script = '\n'.join(line[10:] for line in tail.split('        run: |\n', 1)[1].splitlines())
+        for tier, plan_result, linux, macos, ok in (
+                ('pr', 'success', 'success', 'skipped', True),
+                ('full', 'success', 'success', 'success', True),
+                ('full', 'success', 'success', 'skipped', False),
+                ('full', 'success', 'success', 'failure', False),
+                ('full', 'success', 'skipped', 'success', False),
+                ('pr', 'failure', 'success', 'skipped', False),
+                ('', 'success', 'success', 'skipped', False)):
+            with self.subTest(tier=tier, plan=plan_result, linux=linux, macos=macos):
+                result = subprocess.run(['bash', '-c', script], timeout=10, capture_output=True,
+                                        env={'PATH': '/usr/bin:/bin', 'TIER': tier, 'PLAN_RESULT': plan_result,
+                                             'LINUX_RESULT': linux, 'MACOS_RESULT': macos})
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+
 if __name__ == '__main__':
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Plan))
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromModule(__import__(__name__)))
     print(('PASS' if result.wasSuccessful() else 'FAIL') + ' plan-line')
     raise SystemExit(not result.wasSuccessful())

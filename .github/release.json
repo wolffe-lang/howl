@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "name": "howl",
+  "experimental": true,
+  "manifest": "src/wolf.pkg",
+  "gate_workflow": ".github/workflows/release-gate.yml",
+  "gate_profile": "full",
+  "build": ["tools/build", "release"],
+  "binaries": {"howl": "target/release/howl"},
+  "version_args": ["--version"],
+  "version_pattern": "^howl (?P<version>[0-9]+\\.[0-9]+\\.[0-9]+)$",
+  "smoke": [["{bin}/howl", "--version"], ["{bin}/howl", "--help"]],
+  "extra_files": ["LICENSE-TRAINING-DATA", "docs/HTTPS.md", "docs/DIVERGENCES.md", "docs/EXIT-STATUS.md", "docs/WRITEOUT.md"]
+}

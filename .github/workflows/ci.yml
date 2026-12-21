@@ -154,3 +154,23 @@ jobs:
             target/diff-*.json
             target/timeout-durations.jsonl
             target/drip-probe.json
+  tier:
+    needs: [plan, linux, macos]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the complete planned tier
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          TIER: ${{ needs.plan.outputs.tier }}
+          LINUX_RESULT: ${{ needs.linux.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+        run: |
+          set -euo pipefail
+          test "$PLAN_RESULT:$LINUX_RESULT" = success:success
+          case "$TIER:$MACOS_RESULT" in
+            pr:skipped|full:success) ;;
+            *) echo "FAIL tier-verdict: $TIER:$MACOS_RESULT" >&2; exit 1 ;;
+          esac
+          echo "PASS tier-verdict: $TIER:$MACOS_RESULT"

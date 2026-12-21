@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased — 2026-12-03
+## 0.1.0 — 2026-12-20
+
+This is the first experimental version. It offers a limited HTTP/1.1 command
+line and verified TLS 1.3, not general curl compatibility. HTTP/2, proxies,
+cookies, authentication options and automatic decompression are not included.
+
+- Report the verified compiler pin from supported builds; list the accepted
+  options and file-output limits in `--help`.
+- Refuse a redirect from HTTPS to HTTP before opening its target; there is no
+  opt-in in this version.
+- Preserve the measured file-output behavior: ordinary writes can overwrite
+  existing files, and a failed transfer can leave partial files.
 
 - Reuse HTTPS connections for the same origin and trust policy after a fully
   read reply. `%{num_connects}` counts only new dials. An old socket that
@@ -18,8 +29,7 @@
 
 - `-L` follows a redirect into `https://`, from `http://` or `https://`: each
   hop opens its own TLS connection, certified by its own URL's host with the
-  `--cacert` anchors, and its refusals exit as a first URL's do. A target
-  without `--cacert` or with an IP-address host is refused by name before any
+  `--cacert` anchors, and its refusals exit as a first URL's do. A target with an IP-address host is refused by name before any
   connection to it. `%{scheme}` and `%{urle.scheme}` print the effective URL's
   scheme and `%{url.scheme}` the given URL's, so `https` for an `https://` URL.
 
@@ -30,10 +40,10 @@
   carry an https request, or those fields, in cleartext.
 
 - Fetch `https://` URLs over TLS 1.3 with the bundled standard library's
-  client, trusting only `--cacert`. A refused certificate exits as the
+  client. A refused certificate exits as the
   reference does (60 for an unknown issuer, a wrong host, an expired or a
   not-yet-valid leaf; 77 for an unusable bundle) with a one-line stage and
-  reason. HTTPS without `--cacert`, or with an IP host, is refused by name.
+  reason. An IP host is refused by name.
   docs/HTTPS.md is the contract and tools/https-test its rows.
 
 - Add internal TLS identity/root-source/cache plans and twelve reference
