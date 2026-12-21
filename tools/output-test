@@ -30,7 +30,7 @@ PROXIES = 'http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_
 FAILED = []
 
 
-def fixture(reply, body):
+def fixture(reply, body, again):
     listener = socket.socket()
     listener.bind(('127.0.0.1', 0))
     listener.listen(1)
@@ -39,22 +39,23 @@ def fixture(reply, body):
 
     def serve():
         with listener:
-            try:
-                conn, _ = listener.accept()
-                with conn:
-                    conn.settimeout(5)
-                    request = b''
-                    while not request.endswith(b'\r\n\r\n'):
-                        data = conn.recv(4096)
-                        if not data:
-                            return
-                        request += data
-                        if len(request) > 65536:
-                            return
-                    conn.sendall(reply + body)
-            except OSError:
-                # A failed receiver may stop reading before the reply ends.
-                pass
+            for headers in (reply, again) if again else (reply,):
+                try:
+                    conn, _ = listener.accept()
+                    with conn:
+                        conn.settimeout(5)
+                        request = b''
+                        while not request.endswith(b'\r\n\r\n'):
+                            data = conn.recv(4096)
+                            if not data:
+                                return
+                            request += data
+                            if len(request) > 65536:
+                                return
+                        conn.sendall(headers + body)
+                except OSError:
+                    # A failed receiver may stop reading before the reply ends.
+                    return
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -68,7 +69,7 @@ def items(folder):
 
 
 def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
-        body=BODY, permission=False, file_limit=False, diskroot=None, header=None, diag=None):
+        body=BODY, permission=False, file_limit=False, diskroot=None, header=None, diag=None, retry=False):
     with tempfile.TemporaryDirectory(prefix='output-row-', dir=BASE) as d:
         base = Path(d)
         base.chmod(0o755)
@@ -96,8 +97,9 @@ def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
             reply = b'HTTP/1.1 200 OK\r\nConnection: close\r\n'
             if header:
                 reply += header + b'\r\n'
+            again = reply + b'Content-Length: %d\r\n\r\n' % len(body) if retry else None
             reply += b'Content-Length: %d\r\n\r\n' % (len(body) + (7 if short else 0))
-            port, thread = fixture(reply, body)
+            port, thread = fixture(reply, body, again)
             env = dict.fromkeys(PROXIES, '')
             env.update(PATH='/usr/bin:/bin', SHELL='/bin/sh', HOME=str(home), LC_ALL='C')
 
@@ -168,6 +170,11 @@ row('output-no-clobber-extensionless', ['--no-clobber', '-o', 'out'], 0,
     {'out': OLD, 'out.1': BODY}, before={'out': OLD})
 row('output-clobber-after-no-clobber', ['--no-clobber', '--clobber', '-o', 'out'], 0,
     {'out': BODY}, before={'out': OLD})
+# A server-supplied basename of "-" is a file, not the user's stdout token.
+# Red before the owned-fd fix: exit 0 but no final '-' after retrying.
+row('output-header-literal-dash-retry', ['-OJ', '--retry', '1', '--retry-all-errors', '--retry-delay', '0.001'],
+    0, {'-': BODY}, short=True, retry=True, curl=False,
+    header=b'Content-Disposition: attachment; filename="-"')
 row('output-header-clobber', ['--clobber', '-OJ'], 0, {'out': BODY}, before={'out': OLD},
     header=b'Content-Disposition: attachment; filename=out')
 row('output-header-no-clobber', ['--no-clobber', '-OJ'], 0,
