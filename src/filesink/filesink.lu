@@ -1,0 +1,134 @@
+use std.env
+use std.fs
+use std.x.crypto.sha2
+use https
+
+/// How a complete named response is installed.
+pub const REPLACE: int = 0
+
+/// Number a collision rather than replacing it.
+pub const SUFFIX: int = 1
+
+/// A name supplied by a server is only installed if absent by default.
+pub const EXCLUSIVE: int = 2
+
+/// A file operation refused, with a stable reason for the output diagnostic.
+pub error Failure = {Refused(str)}
+
+/// The exclusive sibling and its handle, or a direct standard device.
+pub struct Staged {
+    fd: int,
+    sibling: str,
+}
+
+fn parent_end(path: str) -> int {
+    var end = 0
+    for i in 0..path.len {
+        if path.bytes()[i] == 47 as byte { end = i + 1 }
+    }
+    end
+}
+
+/// Host spelling of the last ordinary file error; capture immediately.
+pub fn reason() -> str {
+    let n = os_error()
+    match n {
+        1 => "Operation not permitted",
+        2 => "No such file or directory",
+        13 => "Permission denied",
+        17 => "File exists",
+        20 => "Not a directory",
+        21 => "Is a directory",
+        28 => "No space left on device",
+        30 => "Read-only file system",
+        _ => "Unknown error {n}",
+    }
+}
+
+fn default_mode() -> int ! Failure {
+    // This CLI owns the process umask. The transient mask only narrows it.
+    let mask = env.umask(0o777) else |_| { return Refused("cannot read output mode") }
+    env.umask(mask) else |_| { return Refused("cannot restore output mode") }
+    0o666 & !mask
+}
+
+// 0..0777 is a prior regular file's mode; -1 is absent; -2 is an explicitly
+// permitted standard device. Never open a symlink for writing.
+fn checked_target(path: str, policy: int, direct: bool) -> int ! Failure {
+    if policy == SUFFIX { return -1 }
+    let info = fs.lstat(path) else |e| match e {
+        not_found => { return -1 },
+        _ => { return Refused(reason()) },
+    }
+    if policy == EXCLUSIVE { return Refused("File exists") }
+    if direct && info.kind == 6 && (path == "/dev/null" || path == "/dev/full") { return -2 }
+    if info.kind == 3 { return Refused("symbolic link refused") }
+    if info.kind == 1 { return Refused("Is a directory") }
+    if info.kind != 0 { return Refused("not a regular file") }
+    fs.access(path, 2) else |_| { return Refused(reason()) }
+    info.mode & 0o777
+}
+
+/// Create a private, exclusive file in the output directory (or open the
+/// explicit /dev/null or /dev/full device directly). The final file is not
+/// opened for writing. Its existence and permissions are checked again at commit.
+pub fn begin(path: str, policy: int, direct: bool) -> Staged ! Failure {
+    let kind = checked_target(path, policy, direct)?
+    if kind == -2 {
+        let fd = fs_open_mode(path, 1 + fs.NOFOLLOW) else |_| { return Refused(reason()) }
+        return Staged { fd: fd, sibling: "" }
+    }
+    let parent = path[0..parent_end(path)]
+    for _ in 0..8 {
+        let random = https.entropy(16) else |_| { return Refused("cannot name temporary output") }
+        let name = "{parent}.howl-part-{sha2.to_hex(random)}"
+        let fd = fs_open_perm(name, 4, 0o600) else |e| match e {
+            exists => { continue },
+            _ => { return Refused(reason()) },
+        }
+        return Staged { fd: fd, sibling: name }
+    }
+    Refused("temporary output name collision")
+}
+
+/// Apply the eventual regular-file mode and surface deferred write errors
+/// before publishing. An existing regular file keeps its permission bits.
+pub fn seal(fd: int, path: str, policy: int) -> () ! Failure {
+    let prior = checked_target(path, policy, false)?
+    if prior == -2 { return Refused("destination changed to a device") }
+    let mode = if prior >= 0 then prior else default_mode()?
+    fs_set_mode_fd(fd, mode) else |_| { return Refused(reason()) }
+    fs_sync(fd) else |_| { return Refused(reason()) }
+}
+
+fn numbered(path: str, n: int) -> str {
+    if n == 0 { return copy path }
+    let name = parent_end(path)
+    var dot = name
+    for i in name..path.len { if path.bytes()[i] == 46 as byte { dot = i } }
+    if dot > name && dot + 1 < path.len { return "{path[0..dot]}-{n}{path[dot..]}" }
+    "{path}.{n}"
+}
+
+/// Publish a complete, closed file. Same-directory Unix rename has no
+/// copy/truncate fallback. An exclusive hard link cannot replace an entry
+/// even if it appeared after the transfer started. The caller removes the
+/// private sibling whether or not publishing succeeds.
+pub fn install(sibling: str, path: str, policy: int) -> str ! Failure {
+    if policy == REPLACE {
+        let prior = checked_target(path, policy, false)?
+        if prior == -2 { return Refused("destination changed to a device") }
+        fs_rename(sibling, path) else |_| { return Refused(reason()) }
+        return copy path
+    }
+    let limit = if policy == SUFFIX then 10000 else 1
+    for n in 0..limit {
+        let dest = numbered(path, n)
+        fs.link(sibling, dest) else |e| match e {
+            exists => { continue },
+            _ => { return Refused(reason()) },
+        }
+        return dest
+    }
+    Refused("File exists")
+}

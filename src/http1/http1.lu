@@ -5,6 +5,7 @@ use std.x.tls.client
 // RFC 9110/9112 framing; curl manual and recorded black-box cases.
 // den bc1e1ff src/http/client.lu is an owner-code design reference.
 use https
+use filesink
 use options
 use url
 
@@ -206,6 +207,9 @@ pub struct Sink {
     body: bool,
     loud: bool,
     failed: bool,
+    sibling: str,
+    clobber: int,
+    direct: bool,
 }
 
 /// Select stdout or a named file without opening or truncating that file.
@@ -222,6 +226,9 @@ pub fn sink(path: str) -> Sink {
         body: false,
         loud: false,
         failed: false,
+        sibling: "",
+        clobber: 0,
+        direct: false,
     }
 }
 
@@ -239,6 +246,9 @@ pub fn resume_sink(path: str, keep: int) -> Sink {
         body: false,
         loud: false,
         failed: false,
+        sibling: "",
+        clobber: 0,
+        direct: false,
     }
 }
 
@@ -256,6 +266,9 @@ pub fn header_sink(path: str) -> Sink {
         body: false,
         loud: false,
         failed: false,
+        sibling: "",
+        clobber: 0,
+        direct: false,
     }
 }
 
@@ -289,6 +302,9 @@ pub fn no_sink() -> Sink {
         body: false,
         loud: false,
         failed: false,
+        sibling: "",
+        clobber: 0,
+        direct: false,
     }
 }
 
@@ -296,58 +312,70 @@ pub fn no_sink() -> Sink {
 /// alone without one.
 pub fn join(dir: str, name: str) -> str { if dir == "" then copy name else "{dir}/{name}" }
 
-/// Why the last file operation failed, as the C library words the host's
-/// error number.
-fn reason() -> str {
-    let n = os_error()
-    match n {
-        1 => "Operation not permitted",
-        2 => "No such file or directory",
-        13 => "Permission denied",
-        17 => "File exists",
-        20 => "Not a directory",
-        21 => "Is a directory",
-        28 => "No space left on device",
-        30 => "Read-only file system",
-        _ => "Unknown error {n}",
-    }
+fn output_policy(out: Sink) -> int {
+    if out.clobber == 1 { return filesink.SUFFIX }
+    if out.named && out.header_name && out.clobber == 0 { return filesink.EXCLUSIVE }
+    filesink.REPLACE
 }
 
-/// Open a named sink when response processing first permits output. The
-/// body's file, when it cannot be created, is reported once (measured: the
-/// warning, then 23 at the first write, or 23 alone when nothing is written).
+fn stage_body(mut out: Sink) -> bool {
+    if out.fd >= 0 { return true }
+    let staged = filesink.begin(out.path, output_policy(out), out.direct) else |Refused(why)| {
+        if out.loud { options.warn("Failed to open the file {out.path}: {why}") }
+        out.failed = true
+        return false
+    }
+    out.fd = staged.fd
+    out.sibling = copy staged.sibling
+    true
+}
+
+/// Open a named sink only when response processing first permits output.
+/// A named body stage leaves its final destination untouched until finish.
 pub fn open_sink(mut out: Sink) -> () ! Errors {
     if out.fd != -1 || out.failed { return }
     if out.append {
         out.fd = fs_open_mode(out.path, 2) else |_| { return Write }
     } else if out.body {
-        out.fd = fs_create(out.path) else |_| {
-            if out.loud { options.warn("Failed to open the file {out.path}: {reason()}") }
-            out.failed = true
-            return
-        }
+        stage_body(mut out)
     } else {
         out.fd = fs_create(out.path) else |_| { return Write }
     }
 }
 
-/// Before another attempt: a file sink is closed and written afresh when
-/// output next arrives, an appending one first cut back to its `keep`; stdout
-/// keeps what every attempt wrote.
-pub fn restart_sink(mut out: Sink) {
-    // Decided: for -J the retry's reply is the transfer, so a file the failed
-    // attempt wrote is removed and the next reply may name the file again.
-    out.failed = false
-    if out.header_name {
-        if out.fd >= 0 {
-            fs_close(out.fd) else |_| {}
-            fs_remove(out.path) else |_| {}
-        }
-        out.fd = -1
-        out.path = copy out.fallback
-        out.named = false
-        return
+fn remove_stage(mut out: Sink) {
+    if out.sibling != "" {
+        fs_remove(out.sibling) else |_| {}
+        out.sibling = ""
     }
+}
+
+/// Publish a completed ordinary named body; stdout and the explicit streaming
+/// sinks have already been written. Failure leaves the prior destination alone.
+pub fn finish_sink(mut out: Sink) -> bool {
+    if out.sibling == "" { return true }
+    let policy = output_policy(out)
+    filesink.seal(out.fd, out.path, policy) else |Refused(why)| {
+        if out.loud { options.warn("Failed to finish the file {out.path}: {why}") }
+        return false
+    }
+    let fd = out.fd
+    out.fd = -1
+    fs_close(fd) else |_| { return false }
+    let installed = filesink.install(out.sibling, out.path, policy) else |Refused(why)| {
+        if out.loud { options.warn("Failed to finish the file {out.path}: {why}") }
+        return false
+    }
+    out.path = copy installed
+    // Rename consumed the sibling; an exclusive link leaves it for cleanup.
+    remove_stage(mut out)
+    true
+}
+
+/// Before retrying, discard only the failed private stage. Explicit resume
+/// still uses its earlier truncation/keep rule; stdout keeps bytes it received.
+pub fn restart_sink(mut out: Sink) {
+    out.failed = false
     if out.path != "" && out.path != "-" {
         if out.fd >= 0 {
             if out.append && out.keep >= 0 { fs_truncate(out.fd, out.keep) else |_| {} }
@@ -355,11 +383,17 @@ pub fn restart_sink(mut out: Sink) {
         }
         out.fd = -1
     }
+    remove_stage(mut out)
+    if out.header_name {
+        out.path = copy out.fallback
+        out.named = false
+    }
 }
 
-/// Close only a file this sink opened; stdout and stderr are borrowed and stay open.
+/// Close only the file this sink owns, and unlink any uncommitted private file.
 pub fn close_sink(mut out: Sink) {
     if out.fd > 2 && out.path != "" && out.path != "-" { fs_close(out.fd) else |_| {} }
+    remove_stage(mut out)
     out.fd = -2
 }
 
@@ -1602,12 +1636,7 @@ fn converse(
                         output.named = true
                         output.path = if name == "" then "" else join(output.dir, name)
                         if name == "" { return Binary(field.len) }
-                        output.fd = fs_open_mode(output.path, 4) else |_| {
-                            if !o.silent {
-                                options.warn("Failed to open the file {output.path}: {reason()}")
-                            }
-                            return Binary(field.len)
-                        }
+                        if !stage_body(mut output) { return Binary(field.len) }
                     }
                 }
                 if named(field, "content-range:") && !has_range {

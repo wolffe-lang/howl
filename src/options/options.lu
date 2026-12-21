@@ -85,6 +85,9 @@ pub struct Options {
     cacert: str,
     /// --create-dirs: make the missing directories of the output and -D paths.
     create_dirs: bool,
+    /// 0 is the default; 1 numbers collisions and -1 explicitly clobbers.
+    clobber: int,
+    remove_on_error: bool,
     /// --fail-early: stop at the first URL that fails.
     fail_early: bool,
     /// -g: URLs and -T names taken literally, without globbing.
@@ -198,6 +201,8 @@ fn fresh() -> Options {
         output_dir: "",
         cacert: "",
         create_dirs: false,
+        clobber: 0,
+        remove_on_error: false,
         fail_early: false,
         globoff: false,
     }
@@ -220,6 +225,11 @@ fn finish(mut o: Options) {
     // sends the whole file under a Content-Range naming part of it).
     if o.problem == "" && o.range != "" && o.uploads.len > 0 {
         o.problem = "ranged uploads are not supported (-r with -T)"
+    }
+    if o.problem == "" && o.resume_given && (o.clobber == 1 || o.remove_on_error) {
+        let name = if o.clobber == 1 then "--no-clobber" else "--remove-on-error"
+        o.problem = "--continue-at and {name} cannot be combined"
+        o.hint = true
     }
     if o.problem == "" && o.remote_header && o.resume_given {
         o.problem = "--continue-at and --remote-header-name cannot be combined"
@@ -380,6 +390,8 @@ fn negate(mut o: Options, t: List[Spec], name: str) -> bool {
         "get" => { o.get = false },
         "remote-header-name" => { o.remote_header = false },
         "create-dirs" => { o.create_dirs = false },
+        "remove-on-error" => { o.remove_on_error = false },
+        "no-clobber" => { o.clobber = -1 },
         "retry-all-errors" => { o.retry_all = false },
         "retry-connrefused" => { o.retry_connrefused = false },
         "post301" => { o.post301 = false },
@@ -678,6 +690,9 @@ pub fn table() -> List[Spec] {
         spec("connect-timeout", "connect-timeout", "", true),
         spec("max-time", "max-time", "m", true),
         spec("output", "output", "o", true),
+        spec("no-clobber", "no-clobber", "", false),
+        spec("clobber", "clobber", "", false),
+        spec("remove-on-error", "remove-on-error", "", false),
         spec("remote-name", "remote-name", "O", false),
         spec("no-remote-name", "no-remote-name", "", false),
         spec("remote-name-all", "remote-name-all", "", false),
@@ -743,6 +758,9 @@ pub fn apply(mut o: Options, key: str, spell: str, value: str) {
         "no-remote-name-all" => { o.remote_all = false },
         "remote-header-name" => { o.remote_header = true },
         "create-dirs" => { o.create_dirs = true },
+        "remove-on-error" => { o.remove_on_error = true },
+        "no-clobber" => { o.clobber = 1 },
+        "clobber" => { o.clobber = -1 },
         "retry-all-errors" => { o.retry_all = true },
         "retry-connrefused" => { o.retry_connrefused = true },
         _ => { apply_value(mut o, key, spell, value) },

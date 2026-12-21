@@ -620,6 +620,8 @@ fn one(
         }
         output.dir = copy o.output_dir
         output.body = true
+        output.clobber = o.clobber
+        output.direct = kind_for(o, slot) == options.FILE
         output.loud = !o.silent
         defer http1.close_sink(mut output)
         var r = http1.empty()
@@ -667,6 +669,10 @@ fn one(
             r = http1.empty()
             r.tls_replayed = replayed
         }
+        if code == 0 && !http1.finish_sink(mut output) {
+            diagnostic(o, 23, "Failed committing output file")
+            code = 23
+        }
         r.retries = done
         r.urlnum = first + slot
         if o.writeout != "" { writeout(o.writeout, r, address, output.path) }
@@ -698,7 +704,8 @@ fn run(o: options.Options, first: int, mut pool: List[http1.Kept]) -> int {
         print("No HTTP/2, proxies, cookies, authentication options or compression.")
         print("With -L there are no HTTPS-to-HTTP redirects. HTTPS cannot skip verification.")
         print("--connect-timeout bounds TCP; -m also bounds the handshake. DNS is not bounded.")
-        print("-o, -O and -D can overwrite existing files; errors may leave partial files.")
+        print("-o and -O can overwrite regular files, but publish only complete downloads.")
+        print("Explicit resume and -D can leave partial files; stdout is a stream.")
         print("Use --disable as the first option to skip the default config.")
         print("Supported options (VALUE marks a required argument):")
         for option in options.table() {
