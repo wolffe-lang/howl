@@ -1262,7 +1262,7 @@ pub fn transfer(
     hop: Hop,
     follow: bool,
     mut output: Sink,
-    mut dump: Sink,
+    dump: Sink,
     mut stats: Result,
     mut pool: List[Kept],
 ) -> () ! Errors {
@@ -1304,7 +1304,7 @@ pub fn transfer(
             source,
             size,
             mut output,
-            mut dump,
+            dump,
             mut stats,
             mut pool,
         )?
@@ -1328,7 +1328,7 @@ pub fn transfer(
             again,
             size,
             mut output,
-            mut dump,
+            dump,
             mut stats,
             mut pool,
         )?
@@ -1347,7 +1347,7 @@ pub fn transfer(
         source,
         size,
         mut output,
-        mut dump,
+        dump,
         mut stats,
         mut pool,
     )?
@@ -1369,7 +1369,7 @@ fn attempt(
     source: int,
     size: int,
     mut output: Sink,
-    mut dump: Sink,
+    dump: Sink,
     mut stats: Result,
     mut pool: List[Kept],
 ) -> bool ! Errors {
@@ -1404,7 +1404,7 @@ fn attempt(
             source,
             size,
             mut output,
-            mut dump,
+            dump,
             mut stats,
         )?
         if state != RESEND { break }
@@ -1525,7 +1525,7 @@ fn converse(
     source: int,
     size: int,
     mut output: Sink,
-    mut dump: Sink,
+    dump: Sink,
     mut stats: Result,
 ) -> int ! Errors {
     write_bytes(mut s, request(o, endpoint, hop, size, version).bytes()) else |e| match e {
@@ -1565,7 +1565,7 @@ fn converse(
         // Each line is written as it is accepted: an error leaves earlier lines out.
         stats.header_bytes += first.len
         if o.include || o.head { show(mut output, mut held, first)? }
-        if dump.fd != -2 { emit(mut dump, first)? }
+        if dump.fd != -2 { put(dump, first)? }
         block += first.len
         if block > BLOCK_LIMIT { return LargeHeaders(block) }
         var count = 0
@@ -1669,7 +1669,7 @@ fn converse(
                 stats.header_count = count
                 stats.header_bytes += field.len
                 if o.include || o.head { show(mut output, mut held, field)? }
-                if dump.fd != -2 { emit(mut dump, field)? }
+                if dump.fd != -2 { put(dump, field)? }
                 block += field.len
                 if block > BLOCK_LIMIT { return LargeHeaders(block) }
                 holding = false
@@ -1683,7 +1683,7 @@ fn converse(
             if content_len(got) == 0 {
                 stats.header_bytes += got.len
                 if o.include || o.head { show(mut output, mut held, got)? }
-                if dump.fd != -2 { emit(mut dump, got)? }
+                if dump.fd != -2 { put(dump, got)? }
                 block += got.len
                 if block > BLOCK_LIMIT { return LargeHeaders(block) }
                 break
@@ -1771,7 +1771,7 @@ fn converse(
                         (mut shown).push(13 as byte)
                         (mut shown).push(10 as byte)
                         if o.include { emit(mut output, shown)? }
-                        if dump.fd != -2 { emit(mut dump, shown)? }
+                        if dump.fd != -2 { put(dump, shown)? }
                     }
                     break
                 }

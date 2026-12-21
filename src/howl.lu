@@ -226,7 +226,7 @@ fn exchange(
     endpoint: url.Endpoint,
     hop: http1.Hop,
     mut output: http1.Sink,
-    mut dump: http1.Sink,
+    dump: http1.Sink,
     mut r: http1.Result,
     mut pool: List[http1.Kept],
 ) -> int {
@@ -237,7 +237,7 @@ fn exchange(
         hop,
         o.location,
         mut output,
-        mut dump,
+        dump,
         mut r,
         mut pool,
     ) else |e| match e {
@@ -406,7 +406,7 @@ fn fetch(
     upload: str,
     offset: int,
     mut output: http1.Sink,
-    mut dump: http1.Sink,
+    dump: http1.Sink,
     mut r: http1.Result,
     mut pool: List[http1.Kept],
 ) -> int {
@@ -449,7 +449,7 @@ fn fetch(
         // Measured: a change of scheme alone, either way, leaves the first
         // URL's origin, as a change of host or port does (docs/HTTPS.md).
         hop.origin = same_origin(endpoint, start)
-        let code = exchange(o, endpoint, hop, mut output, mut dump, mut r, mut pool)
+        let code = exchange(o, endpoint, hop, mut output, dump, mut r, mut pool)
         if code != 0 { return code }
         if r.location == "" { return 0 }
         if !o.location || r.status < 300 || r.status > 399 {
@@ -634,7 +634,7 @@ fn one(
                 upload,
                 resume_offset(o, file),
                 mut output,
-                mut dump,
+                dump,
                 mut r,
                 mut pool,
             )
