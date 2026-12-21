@@ -124,7 +124,12 @@ def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
             if code == 0 and err:
                 problems.append(f'unexpected stderr {err!r}')
             got = items(cwd)
-            bad = [name for name in set(got) | set(expected) if got.get(name) != expected.get(name)]
+            bad = []
+            for name in set(got) | set(expected):
+                wanted = expected.get(name)
+                value = got.get(name)
+                if not (wanted(value) if callable(wanted) else value == wanted):
+                    bad.append(name)
             if bad:
                 problems.append(f'files differ: {sorted(bad)!r}; names {sorted(got)!r}, expected {sorted(expected)!r}')
             return problems
@@ -156,8 +161,9 @@ row('output-short-existing', ['-o', 'out'], 18, {'out': OLD}, before={'out': OLD
 row('output-short-new', ['-o', 'out'], 18, {}, short=True, curl=dict(expected={'out': BODY}))
 row('output-remove-on-error', ['--remove-on-error', '-o', 'out'], 18, {'out': OLD},
     before={'out': OLD}, short=True, curl=dict(expected={}))
-row('output-no-clobber-extension', ['--no-clobber', '-o', 'out.txt'], 0,
-    {'out.txt': OLD, 'out-1.txt': OLD, 'out-2.txt': BODY}, before={'out.txt': OLD, 'out-1.txt': OLD})
+row('output-no-clobber-extension', ['--no-clobber', '-o', 'out.txt', '-w', '%{filename_effective}'], 0,
+    {'out.txt': OLD, 'out-1.txt': OLD, 'out-2.txt': BODY}, before={'out.txt': OLD, 'out-1.txt': OLD},
+    stdout=b'out-2.txt')
 row('output-no-clobber-extensionless', ['--no-clobber', '-o', 'out'], 0,
     {'out': OLD, 'out.1': BODY}, before={'out': OLD})
 row('output-clobber-after-no-clobber', ['--no-clobber', '--clobber', '-o', 'out'], 0,
@@ -182,7 +188,8 @@ if mount:
     if not os.path.ismount(diskroot) or not 2**20 <= fs.f_blocks * fs.f_frsize <= 4 * 2**20:
         raise SystemExit('dedicated full-filesystem test needs 1–4 MiB mount')
     row('output-full-filesystem', ['-o', 'out'], 23, {'out': OLD}, before={'out': OLD}, body=BIG,
-        diskroot=diskroot, curl=False)  # The unrelated oracle length depends on the mount's free pages.
+        diskroot=diskroot, curl=dict(expected={'out': lambda v: isinstance(v, bytes) and
+                                              0 < len(v) < len(BIG) and BIG.startswith(v)}))
 elif sys.platform.startswith('linux'):
     print('SKIP output-full-filesystem reason=no-dedicated-small-mount', flush=True)
 row('output-stdout-short', [], 18, {}, stdout=BODY, short=True)

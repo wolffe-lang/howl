@@ -728,6 +728,12 @@ CHAIN_ROWS += [
          steps=ending(b'', CLOSE_BODY, 'transport'), code=56,
          stderr=b'(56) TLS response ended without close_notify\n',
          curl=dict(stderr_prefix=b'curl: (56) ')),
+    dict(CLOSE_ROW, name='https-close-delimited-transport-keeps-file',
+         argv=lambda P: ['-o', 'closed.out', f'https://localhost:{P["A"]}/end'],
+         steps=ending(b'', CLOSE_BODY, 'transport'), code=56, stdout=lambda P: b'',
+         stderr=b'(56) TLS response ended without close_notify\n',
+         file=('closed.out', b'previous', b'previous'),
+         curl=dict(stderr_prefix=b'curl: (56) ', file=('closed.out', b'previous', CLOSE_BODY))),
     dict(CLOSE_ROW, name='https-close-length-complete-without-alert',
          steps=ending(b'Content-Length: 3\r\n', CLOSE_BODY, 'transport')),
     dict(CLOSE_ROW, name='https-close-chunks-complete-without-alert',
@@ -766,6 +772,9 @@ def chain_take(pki, work, row, program, alias, extra):
         listeners[key].steps.update(scripts)
     trust = ['--cacert', row.get('ca_file', 'pki/root.pem')] if row.get('cacert', True) else []
     argv = [*extra, '-q', '-sS', *trust, *row['argv'](P)]
+    output = want_of.get('file')
+    if output is not None:
+        (work / output[0]).write_bytes(output[1])
     try:
         got = invoke(program, alias, work, argv, extra_env=row.get('env'))
     except subprocess.TimeoutExpired:
@@ -774,6 +783,13 @@ def chain_take(pki, work, row, program, alias, extra):
     for v in listeners.values():
         v.close()
     problems = []
+    if output is not None:
+        path = work / output[0]
+        if not path.exists() or path.read_bytes() != output[2]:
+            problems.append(f'{alias} did not leave expected output {output[0]}')
+        path.unlink(missing_ok=True)
+        if list(work.glob('.howl-part-*')):
+            problems.append(f'{alias} left a staging sibling')
     said = want_of.get('stderr', b'')
     want = (want_of.get('code', 0), want_of['stdout'](P), alias.encode() + b': ' + said if said else b'')
     if 'stderr_prefix' in want_of:
