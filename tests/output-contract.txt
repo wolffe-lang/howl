@@ -23,6 +23,8 @@ Unchanged-client predictions (exact FAIL row names, not curl output):
   FAIL output-no-clobber-extension
   FAIL output-no-clobber-extensionless
   FAIL output-clobber-after-no-clobber
+  FAIL output-header-clobber
+  FAIL output-header-no-clobber
   FAIL output-symlink
   FAIL output-file-limit
   FAIL output-full-filesystem

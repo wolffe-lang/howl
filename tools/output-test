@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Compare regular-file publication, streaming output and failure behavior."""
+import hashlib
+import os
+from pathlib import Path
+import resource
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+ORACLE = Path('/opt/howl-oracle/bin/curl')
+ARGS = sys.argv[1:]
+BIN = Path(ARGS[0] if ARGS else ROOT / 'target/native/howl').resolve()
+PIN = tomllib.loads((ROOT / 'howl-oracle.toml').read_text())['oracle']['binary_sha256']
+HAS_ORACLE = sys.platform.startswith('linux') and ORACLE.is_file()
+if HAS_ORACLE and hashlib.sha256(ORACLE.read_bytes()).hexdigest() != PIN:
+    raise SystemExit('oracle digest mismatch')
+if sys.platform.startswith('linux') and not HAS_ORACLE:
+    raise SystemExit('missing pinned curl')
+BASE = ROOT / 'target'
+BASE.mkdir(exist_ok=True)
+BODY = b'abc'
+BIG = b'x' * (8 * 1024 * 1024)
+OLD = b'previous output\n'
+PROXIES = 'http_proxy https_proxy all_proxy no_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY'.split()
+FAILED = []
+
+
+def fixture(reply, body):
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(1)
+    listener.settimeout(2)
+    port = listener.getsockname()[1]
+
+    def serve():
+        with listener:
+            try:
+                conn, _ = listener.accept()
+                with conn:
+                    conn.settimeout(5)
+                    request = b''
+                    while not request.endswith(b'\r\n\r\n'):
+                        data = conn.recv(4096)
+                        if not data:
+                            return
+                        request += data
+                        if len(request) > 65536:
+                            return
+                    conn.sendall(reply + body)
+            except OSError:
+                # A failed receiver may stop reading before the reply ends.
+                pass
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    return port, thread
+
+
+def items(folder):
+    return {item.name: ('@' + os.readlink(item) if item.is_symlink() else
+                        ('directory' if item.is_dir() else item.read_bytes()))
+            for item in folder.iterdir()}
+
+
+def run(program, flags, code, expected, *, before=None, stdout=b'', short=False,
+        body=BODY, permission=False, file_limit=False, diskroot=None, header=None, diag=None):
+    with tempfile.TemporaryDirectory(prefix='output-row-', dir=BASE) as d:
+        base = Path(d)
+        base.chmod(0o755)
+        cwd = base / 'cwd'
+        cwd.mkdir()
+        os.chmod(cwd, 0o777)
+        home = base / 'home'
+        home.mkdir()
+        actual = None
+        if diskroot is not None:
+            actual = tempfile.TemporaryDirectory(prefix='output-row-', dir=diskroot)
+            cwd = Path(actual.name)
+        try:
+            for name, value in (before or {}).items():
+                path = cwd / name
+                if value == 'directory':
+                    path.mkdir()
+                elif isinstance(value, str) and value.startswith('@'):
+                    path.symlink_to(value[1:])
+                else:
+                    path.write_bytes(value)
+            if permission:
+                (cwd / 'out').chmod(0o444)
+                cwd.chmod(0o555)
+            reply = b'HTTP/1.1 200 OK\r\nConnection: close\r\n'
+            if header:
+                reply += header + b'\r\n'
+            reply += b'Content-Length: %d\r\n\r\n' % (len(body) + (7 if short else 0))
+            port, thread = fixture(reply, body)
+            env = dict.fromkeys(PROXIES, '')
+            env.update(PATH='/usr/bin:/bin', SHELL='/bin/sh', HOME=str(home), LC_ALL='C')
+
+            drop = {'user': 65534, 'group': 65534, 'extra_groups': []} if permission and os.geteuid() == 0 else {}
+            prior = resource.getrlimit(resource.RLIMIT_FSIZE)
+            try:
+                if file_limit:
+                    # Set the child's inherited soft limit without running Python
+                    # in the forked process or changing any other process's limits.
+                    resource.setrlimit(resource.RLIMIT_FSIZE, (4096, prior[1]))
+                p = subprocess.run([program, '-q', '-sS', '--http1.1', *flags,
+                                    f'http://127.0.0.1:{port}/url-name'], cwd=cwd, env=env,
+                                   capture_output=True, timeout=9, restore_signals=not file_limit, **drop)
+            finally:
+                if file_limit:
+                    resource.setrlimit(resource.RLIMIT_FSIZE, prior)
+            thread.join(3)
+            problems = []
+            if (p.returncode, p.stdout) != (code, stdout):
+                problems.append(f'exit/stdout {(p.returncode, p.stdout)!r}; expected {(code, stdout)!r}')
+            err = p.stderr
+            if diag is not None and err != diag:
+                problems.append(f'stderr {err!r}; expected {diag!r}')
+            if code == 0 and err:
+                problems.append(f'unexpected stderr {err!r}')
+            got = items(cwd)
+            bad = [name for name in set(got) | set(expected) if got.get(name) != expected.get(name)]
+            if bad:
+                problems.append(f'files differ: {sorted(bad)!r}; names {sorted(got)!r}, expected {sorted(expected)!r}')
+            return problems
+        finally:
+            if permission:
+                cwd.chmod(0o777)
+            if actual is not None:
+                actual.cleanup()
+
+
+def row(name, flags, code, files, *, curl=None, **settings):
+    problems = [('howl', problem) for problem in run(BIN, flags, code, files, **settings)]
+    if HAS_ORACLE and curl is not False:
+        want = dict(code=code, expected=files, **settings)
+        want.pop('diag', None)
+        want.update(curl or {})
+        problems += [('curl', problem) for problem in run(ORACLE, flags, **want)]
+    if problems:
+        FAILED.append(name)
+        print('FAIL ' + name + ': ' + '; '.join(f'{label}: {problem}' for label, problem in problems), flush=True)
+    else:
+        print('PASS ' + name, flush=True)
+
+
+os.umask(0o022)
+row('output-overwrite', ['-o', 'out'], 0, {'out': BODY}, before={'out': OLD})
+row('output-short-existing', ['-o', 'out'], 18, {'out': OLD}, before={'out': OLD}, short=True,
+    curl=dict(expected={'out': BODY}))
+row('output-short-new', ['-o', 'out'], 18, {}, short=True, curl=dict(expected={'out': BODY}))
+row('output-remove-on-error', ['--remove-on-error', '-o', 'out'], 18, {'out': OLD},
+    before={'out': OLD}, short=True, curl=dict(expected={}))
+row('output-no-clobber-extension', ['--no-clobber', '-o', 'out.txt'], 0,
+    {'out.txt': OLD, 'out-1.txt': OLD, 'out-2.txt': BODY}, before={'out.txt': OLD, 'out-1.txt': OLD})
+row('output-no-clobber-extensionless', ['--no-clobber', '-o', 'out'], 0,
+    {'out': OLD, 'out.1': BODY}, before={'out': OLD})
+row('output-clobber-after-no-clobber', ['--no-clobber', '--clobber', '-o', 'out'], 0,
+    {'out': BODY}, before={'out': OLD})
+row('output-header-clobber', ['--clobber', '-OJ'], 0, {'out': BODY}, before={'out': OLD},
+    header=b'Content-Disposition: attachment; filename=out')
+row('output-header-no-clobber', ['--no-clobber', '-OJ'], 0,
+    {'out': OLD, 'out.1': BODY}, before={'out': OLD},
+    header=b'Content-Disposition: attachment; filename=out')
+row('output-no-clobber-with-resume', ['--no-clobber', '-C', '1', '-o', 'out'], 2, {})
+row('output-remove-with-resume', ['--remove-on-error', '-C', '1', '-o', 'out'], 2, {})
+row('output-symlink', ['-o', 'out'], 23, {'out': '@dest', 'dest': OLD}, before={'out': '@dest', 'dest': OLD},
+    curl=dict(code=0, expected={'out': '@dest', 'dest': BODY}))
+row('output-directory', ['-o', 'out'], 23, {'out': 'directory'}, before={'out': 'directory'})
+row('output-permission', ['-o', 'out'], 23, {'out': OLD}, before={'out': OLD}, permission=True)
+row('output-file-limit', ['-o', 'out'], 23, {'out': OLD}, before={'out': OLD}, body=BIG, file_limit=True,
+    curl=dict(expected={'out': BIG[:4096]}))
+mount = os.environ.get('HOWL_TEST_ENOSPC_ROOT')
+if mount:
+    diskroot = Path(mount).resolve()
+    fs = os.statvfs(diskroot)
+    if not os.path.ismount(diskroot) or not 2**20 <= fs.f_blocks * fs.f_frsize <= 4 * 2**20:
+        raise SystemExit('dedicated full-filesystem test needs 1–4 MiB mount')
+    row('output-full-filesystem', ['-o', 'out'], 23, {'out': OLD}, before={'out': OLD}, body=BIG,
+        diskroot=diskroot, curl=False)  # The unrelated oracle length depends on the mount's free pages.
+elif sys.platform.startswith('linux'):
+    print('SKIP output-full-filesystem reason=no-dedicated-small-mount', flush=True)
+row('output-stdout-short', [], 18, {}, stdout=BODY, short=True)
+row('output-stdout-remove-on-error', ['--remove-on-error', '-o', '-'], 18, {}, stdout=BODY, short=True)
+print(f'SUMMARY output failures={len(FAILED)}' + (' oracle=pinned' if HAS_ORACLE else ' oracle=not-on-this-host'), flush=True)
+raise SystemExit(bool(FAILED))
