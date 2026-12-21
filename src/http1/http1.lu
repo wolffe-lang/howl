@@ -376,13 +376,12 @@ pub fn finish_sink(mut out: Sink) -> bool {
 /// still uses its earlier truncation/keep rule; stdout keeps bytes it received.
 pub fn restart_sink(mut out: Sink) {
     out.failed = false
-    if out.path != "" && out.path != "-" {
-        if out.fd >= 0 {
-            if out.append && out.keep >= 0 { fs_truncate(out.fd, out.keep) else |_| {} }
-            fs_close(out.fd) else |_| {}
-        }
+    if out.fd > 2 {
+        if out.append && out.keep >= 0 { fs_truncate(out.fd, out.keep) else |_| {} }
+        fs_close(out.fd) else |_| {}
         out.fd = -1
     }
+    if out.sibling != "" || out.header_name || out.path != "" && out.path != "-" { out.fd = -1 }
     remove_stage(mut out)
     if out.header_name {
         out.path = copy out.fallback
@@ -392,7 +391,7 @@ pub fn restart_sink(mut out: Sink) {
 
 /// Close only the file this sink owns, and unlink any uncommitted private file.
 pub fn close_sink(mut out: Sink) {
-    if out.fd > 2 && out.path != "" && out.path != "-" { fs_close(out.fd) else |_| {} }
+    if out.fd > 2 { fs_close(out.fd) else |_| {} }
     remove_stage(mut out)
     out.fd = -2
 }
