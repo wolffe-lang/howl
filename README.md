@@ -74,7 +74,7 @@ it does not match yet. Other TLS options, HTTP/2,
 compression, authentication, cookies and proxies are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
 a later breadth milestone. Resume, when available, is by offset and is not an
-integrity check. See [the explicit not-yet list](tests/not-yet.txt).
+integrity check. See [the explicit not-yet list](https://github.com/wolffe-lang/howl/blob/trunk/tests/not-yet.txt).
 
 An internal, pure TLS policy module now tests protocol-offer/dispatch decisions
 and diagnostics from explicitly qualified failure facts. The HTTPS slice uses
@@ -82,7 +82,7 @@ its diagnostic renderer; its protocol-offer decisions are not connected to the
 CLI and make no HTTP/2 or TLS flag available. Its process
 rows keep three successful oracle byte projections beside deliberate refusal
 expectations; these are not live howl TLS interoperability or zero-wire-byte
-measurements. See [the test scope](tests/tls/README.txt).
+measurements. See [the test scope](https://github.com/wolffe-lang/howl/blob/trunk/tests/tls/README.txt).
 
 A separate pure plan layer keeps URL DNS/IP reference identity apart from Host
 presentation and dial routing, selects root-source metadata, and compares cache
