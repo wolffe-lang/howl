@@ -92,10 +92,31 @@ unqualified. This layer also leaves all TLS and routing CLI flags disabled.
 
 ## Installing
 
-When a release is published, its [release page](https://github.com/wolffe-lang/howl/releases)
-will carry archives and SHA-256 sidecars for Linux x86-64 and macOS arm64. Compare
-the archive's SHA-256 with its sidecar before extracting, and install the
-executable as `howl` only. No published package is assumed here.
+The [release page](https://github.com/wolffe-lang/howl/releases) has a prebuilt
+archive for each of these platforms, with its SHA-256 in a file beside it:
+
+| TARGET | Needs |
+|---|---|
+| `x86_64-unknown-linux-gnu` | Linux on x86-64 with glibc 2.34 or later and `libgcc_s.so.1` (the package is `libgcc-s1` on Debian and Ubuntu, `libgcc` on Fedora) |
+| `aarch64-apple-darwin` | macOS 15 or later on Apple silicon |
+
+Download `howl-VERSION-TARGET.tar.gz` and `howl-VERSION-TARGET.tar.gz.sha256`
+into an empty directory. Check the archive before unpacking it:
+
+```sh
+shasum -a 256 -c howl-VERSION-TARGET.tar.gz.sha256   # Linux: sha256sum -c
+tar -xzf howl-VERSION-TARGET.tar.gz
+howl-VERSION-TARGET/howl --version
+```
+
+Then copy that `howl` to a directory on your `PATH`. Install it as `howl`, not as
+`curl`. HTTPS also needs a CA bundle; howl finds the usual system ones, and
+[HTTPS](docs/HTTPS.md#where-trust-comes-from) lists them.
+
+The macOS executable is ad hoc signed. It carries no Apple Developer ID signature
+and is not notarized. The SHA-256 file detects a damaged download; it is not a
+signature. There is no archive for other platforms. The source build above also
+has a pinned toolchain for Linux on arm64, which CI does not test.
 
 ## Tests and reproducible builds
 
