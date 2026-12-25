@@ -1,8 +1,9 @@
-# HTTPS, first slice: the contract
+# HTTPS
 
-This file is written before the code it describes. `tools/https-test` holds
-its rows. Every row runs against a local TLS server on 127.0.0.1 with a test
-PKI made fresh for each take; no row reaches the public internet.
+What howl does with an `https://` URL, what it refuses, and where it differs
+from curl. The tables list the cases `tools/https-test` checks. Each runs
+against a local TLS server on 127.0.0.1 with test certificates made fresh for
+each run; no case reaches the public internet.
 
 ## What howl offers
 
