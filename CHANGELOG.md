@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Release archives carry `THIRD-PARTY-NOTICES`: the licences of the code every program built with wolf contains.
+
 ## 0.1.0 — 2026-12-24
 
 The first release, and an experimental one: a command-line client for HTTP/1.1
