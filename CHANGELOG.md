@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — 2026-12-20
+## 0.1.0 — 2026-12-24
 
 The first release, and an experimental one: a command-line client for HTTP/1.1
 and verified HTTPS, written in wolf. It takes a subset of curl's options and
