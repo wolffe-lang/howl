@@ -57,7 +57,7 @@ The initial write-out scalars include `http_code`/`response_code`, `http_version
 `method`, `size_download`, `size_upload`, `size_header`, `num_headers`,
 `num_connects`, `filename_effective`, `url`, `scheme`, `url.scheme` and
 `urle.scheme` (fourteen scalars in total), with `url_effective`, `redirect_url`
-and `num_redirects` for redirects `referer` for `-e` and `num_retries`. Literals, `%%`,
+and `num_redirects` for redirects, `referer` for `-e`, and `num_retries`. Literals, `%%`,
 newline/carriage-return/tab escapes, `%{stderr}` and `%{stdout}` are handled.
 Every other contracted variable or directive is refused by name with exit 2
 before a connection; no empty or invented placeholder value is emitted.
@@ -73,7 +73,7 @@ target; [HTTPS](docs/HTTPS.md) states what it offers, what it refuses and what
 it does not match yet. Other TLS options, HTTP/2,
 compression, authentication, cookies and proxies are not implemented yet.
 Multipart belongs to a later identity/state milestone and parallel transfers to
-a later breadth milestone. Resume, when available, is by offset and is not an
+a later breadth milestone. Resume is by offset and is not an
 integrity check. See [the explicit not-yet list](https://github.com/wolffe-lang/howl/blob/trunk/tests/not-yet.txt).
 
 An internal, pure TLS policy module now tests protocol-offer/dispatch decisions
